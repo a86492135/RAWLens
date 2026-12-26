@@ -1,6 +1,7 @@
 // RawLens macOS port, adapted from src/ for Apple platforms, 2026-12-22. GPL-3.0-only.
 #pragma once
 #include "common.h"
+#include "Banyan.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -12,8 +13,8 @@ struct DecodeOptions {
     bool noiseReduction = false;
     int nrThreshold = 100;
     bool sharpen = true;
-    int sharpenAmount = 86;
-    double exposureEV = 0.60;
+    int sharpenAmount = 50;
+    double exposureEV = 0.00;
     bool luma = true;
     int colorMode = 0;
     int tone = 1;              // 0=RawLens 场景曲线, 1=AgX（默认）
@@ -21,6 +22,7 @@ struct DecodeOptions {
     bool cancelled() const {return cancel && cancel->load(std::memory_order_relaxed)!=0;}
     std::function<void()> unpacked;
     bool metal = true;
+    bool engine3 = true;
     bool preferSystem = false;
     int lockedGain = 0; // 1/1024, zero = automatic
     bool dcp = false;
@@ -82,6 +84,8 @@ struct ImageData {
     bool dualProfile = false;
     bool cfa = false;
     bool metal=false;
+    bool engine3=false, sonyNoise=false;
+    banyan::Decoder decoder=banyan::Decoder::compatibility;
     bool systemRaw=false;
     int quality = -1;      // 实际生效的去马赛克算法（RCD 在 CPU 上回退为 AAHD）
     float sceneGain = 1.0f; // AgX 前的场景线性曝光增益
@@ -91,6 +95,7 @@ struct ImageData {
 };
 
 bool MetalAvailable();
+bool MetalPrepareExposure(const ImageData &data);
 bool MetalReExpose(ImageData &data, const DecodeOptions &opt);
 
 // System demosaicing produces four interleaved linear Rec.2020 components.
@@ -114,7 +119,7 @@ void BuildDisplayLut(std::vector<uint16_t> &lut);
 // 进程内只构建一次；yLut 按图像的场景曝光增益构建。
 // 增益把画面中灰放到 AgX 的 0.18 场景参考点，传感器满量程仍留在 AgX 的
 // log 域内，由 AgX 原生 shoulder 做高光 rolloff，不做 AgX 前硬裁切。
-void BuildAgxYLut(float sceneGain, std::vector<float> &yLut, double exposureEV=0);
+void BuildAgxYLut(float sceneGain, std::vector<float> &yLut, double exposureEV=0, bool extended=false);
 const std::vector<uint16_t> &GetAgxOetf();
 // 去马赛克后的 16-bit 线性 RGB：stride-4 采样、Rec.709 亮度、256 bin 直方图。
 // CPU 与 CUDA 使用完全相同的采样网格和整数公式，保证两边增益一致。

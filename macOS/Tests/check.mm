@@ -28,10 +28,10 @@ static void checkDetail(NSString* path,RLSettings s) {
     assert(sigma[1]<sigma[0] && fabs(edge[1]/edge[0]-1)<.02 && mean[2]>mean[1]);
     assert(sigma[2]<sigma[3] && fabs(edge[2]/edge[3]-1)<.02);
     const auto defaults=DecodeOptions{};
-    assert(defaults.exposureEV==0.60 && defaults.sharpenAmount==86);
+    assert(defaults.exposureEV==0.00 && defaults.sharpen && defaults.sharpenAmount==50 && defaults.engine3);
     // Compare the same supported ridge, preserving the hard-edge cap.
     auto ridge=[](int amt){return textureDelta(111,111,111,92,92,92,92,92,92,amt,9,true);};
-    assert(ridge(defaults.sharpenAmount)>ridge(78));
+    assert(ridge(0)<ridge(defaults.sharpenAmount) && ridge(defaults.sharpenAmount)<ridge(86));
     assert(textureDelta(92,92,92,92,92,86,86,86,86,86,9,false)==0);
     assert(textureDelta(92,92,92,92,92,86,86,86,86,86,9,true)<0);
     assert(textureDelta(92,92,92,92,92,5,5,5,5,86,9,true)==0);
@@ -51,9 +51,12 @@ static void checkDetail(NSString* path,RLSettings s) {
         assert(curve.size()==65536 && std::is_sorted(curve.begin(),curve.end()));
         assert(curve.front()>=0 && curve.back()<=1 && curve[62000]<curve.back());
     }
-    std::vector<float> third,actual,twoThirds;
+    std::vector<float> third,actual,twoThirds,neutral;
     BuildAgxYLut(2,third,1./3);
     BuildAgxYLut(2,actual,defaults.exposureEV);
+    BuildAgxYLut(2,neutral,0);
+    assert(actual==neutral && actual[4096]<third[4096]);
+    BuildAgxYLut(2,actual,0.60);
     BuildAgxYLut(2,twoThirds,2./3);
     assert(third[4096]<actual[4096] && actual[4096]<twoThirds[4096]);
 }
@@ -84,7 +87,28 @@ static void checkChroma(NSString* path,RLSettings s) {
     }
     assert(sigma[1]<sigma[0]*.96 && contrast[0]>20 && fabs(contrast[1]/contrast[0]-1)<.03);
 }
+static void checkExtendedAgX(){
+    std::vector<float> base,wide;
+    double error=0;
+    for(float gain:{1.f,2.5f,8.f})for(double ev:{-1.,0.,.6,1.}){
+        BuildAgxYLut(gain,base,ev);
+        BuildAgxYLut(gain,wide,ev,true);
+        assert(base.size()==65536 && wide.size()==131071);
+        for(size_t j=0;j<wide.size();j++){
+            assert(std::isfinite(wide[j]) && wide[j]>=0 && wide[j]<=1);
+            assert(!j || wide[j]+1.e-7f>=wide[j-1]);
+            if(j<base.size())error=std::max(error,std::abs(double(wide[j])-base[j]));
+        }
+        // Even indices in the second stop correspond to twice the gain.
+        BuildAgxYLut(gain*2,base,ev);
+        for(size_t j=32768;j<base.size();j++)
+            error=std::max(error,std::abs(double(wide[2*j])-base[j]));
+    }
+    assert(error<.000005);
+    printf("PASS extended AgX LUT, maximum linear error %.8g\n",error);
+}
 int main(int argc, char **argv){@autoreleasepool{
+    checkExtendedAgX();
     NSLog(@"%@",RLMetalStatus());
     RLSettings s={YES,YES,YES,NO,NO,NO,NO,11,1,0};
     for(int i=1;i<argc;i++){

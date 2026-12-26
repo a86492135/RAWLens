@@ -65,6 +65,10 @@ static NSArray<NSValue *> *Regions(const af::Regions &focus) {
     std::shared_ptr<ImageData> _payload;
 }
 -(std::shared_ptr<ImageData>)payload {return _payload;}
+-(BOOL)canPrepareExposure {return _payload && _payload->engine3;}
+-(BOOL)prepareExposure {
+    return _payload && _payload->engine3 && !NSThread.isMainThread && MetalPrepareExposure(*_payload);
+}
 -(NSUInteger)linearCost {return _payload ? size_t(_payload->w)*_payload->h*8 : 0;}
 -(double)adjustmentMs {return _payload ? _payload->adjustmentMs : 0;}
 -(CGImageRef)image{return _image;}
@@ -97,7 +101,7 @@ static NSArray<NSValue *> *Regions(const af::Regions &focus) {
     if(d.exposureSource) _payload=data;
     self.ms=d.totalMs; self.gain=d.sceneGain;
     self.systemRaw=d.systemRaw;
-    self.engine=d.systemRaw?@"macOS RAW · AgX":d.metal?(d.quality==90?@"Metal · X-Trans":@"Metal · 边缘导向"):(d.cfa?@"CPU · CFA":@"CPU · LibRaw");
+    self.engine=d.systemRaw?@"macOS RAW · AgX":d.engine3?@"Metal · RawLens 3":d.metal?(d.quality==90?@"Metal · X-Trans":@"Metal · 边缘导向"):(d.cfa?@"CPU · CFA":@"CPU · LibRaw");
     auto rows=[NSMutableArray array];
     for(auto &kv:d.exif.rows){
         auto key=@(NarrowUtf8(kv.first).c_str());
@@ -108,6 +112,8 @@ static NSArray<NSValue *> *Regions(const af::Regions &focus) {
         NSDictionary *names=@{@0:@"双线性",@2:@"PPG",@3:@"AHD",@4:@"DCB",@11:@"DHT",@12:@"AAHD"};
         [rows addObject:@[@"去马赛克",names[@(d.quality)]?:@"LibRaw"]];
     }
+    if(!d.systemRaw && d.exif.rawWidth) [rows addObject:@[@"解码器",[NSString stringWithUTF8String:banyan::name(d.decoder)]]];
+    if(d.engine3) [rows addObject:@[@"噪声模型",d.sonyNoise?@"α1 II · 实拍估计":@"通用 ISO"]];
     [rows addObject:@[@"配置文件",d.systemRaw?@"macOS RAW":d.externalDcp?@"Adobe Standard":d.dualProfile?@"DNG 双光源":@"相机矩阵"]];
     [rows addObject:@[@"打开",[NSString stringWithFormat:@"%.0f ms",d.openMs]]];
     if(!d.systemRaw) [rows addObject:@[@"解包",[NSString stringWithFormat:@"%.0f ms",d.unpackMs]]];
@@ -147,7 +153,7 @@ static NSArray<NSValue *> *Regions(const af::Regions &focus) {
 -(RLFrame *)decode:(NSString *)path settings:(RLSettings)c {
     RLFrame *f=[RLFrame new];f.rows=@[];f.focusAreas=@[];f.error=@"";f.engine=@"";f.bins=[NSData data];
     try{
-        DecodeOptions o;o.cancel=&_cancelled;o.metal=c.metal;o.demosaic=c.demosaic;o.sharpen=c.sharpen;o.colorMode=c.embedded;
+        DecodeOptions o;o.cancel=&_cancelled;o.metal=c.metal;o.engine3=c.engine3;o.demosaic=c.demosaic;o.sharpen=c.sharpen;o.colorMode=c.embedded;
         if (auto cb=self.onUnpacked) o.unpacked=[cb](){cb();};
         o.dcp=c.dcp;o.xtrans=c.xtrans;o.noiseReduction=c.noise;o.quality=c.quality;o.tone=c.tone;o.lockedGain=c.locked;o.chroma=!c.disableChroma;
         o.exposureEV=c.exposureEV;o.luma=c.luma;o.preferSystem=c.preferSystem;

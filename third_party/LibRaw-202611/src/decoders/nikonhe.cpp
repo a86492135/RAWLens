@@ -31,6 +31,10 @@ it under the terms of the one of two licenses as you choose:
 #include <stdlib.h>
 #include <string>
 #include <vector>
+#if defined(__APPLE__) && defined(__aarch64__) && defined(RAWLENS_MAC_DECODERS)
+#define RAWLENS_BANYAN_NEON 1
+#include <arm_neon.h>
+#endif
 
 #if !defined(_WIN32)
 #if LibRawBigEndian
@@ -126,6 +130,39 @@ enum raw_gamma_type_t : int32_t
 
 
 // Structures and classes
+
+#ifdef RAWLENS_BANYAN_NEON
+// RawLens macOS, Banyan, 2026-12-27. Nikon HE interleaves four coefficients one
+// bitplane at a time. Transpose two bitplanes per byte into four 16-bit
+// lanes, preserving MSB-first order. The second table scatters a packed
+// sign prefix onto only the nonzero lanes, also in transmission order.
+struct BanyanNikonTables {
+    uint64_t planes[256]{}, signs[256]{};
+    uint32_t factors[16]{};
+    constexpr BanyanNikonTables() {
+        // The same Q16 uniform dequantization factors as the scalar
+        // reader, indexed directly by bit depth (1..15).
+        for(unsigned n=1;n<=15;++n)
+            factors[n]=65536u+65536u/((1u<<(n+1))-1u);
+
+        for(unsigned p=0;p<256;++p) {
+            unsigned bit=8;
+            for(unsigned k=0;k<4;++k) {
+                unsigned v=((p>>(7-k))&1)*2+((p>>(3-k))&1);
+                planes[p] |= uint64_t(v) << (16*k);
+                if(p & (128u>>k)) {
+                    if(p & bit) signs[p] |= uint64_t(0xffff) << (16*k);
+                    bit >>= 1;
+                }
+            }
+        }
+    }
+    uint64_t unpack(uint32_t v) const {
+        return planes[v&255] | (planes[(v>>8)&255]<<2);
+    }
+};
+static constexpr BanyanNikonTables banyanNikonTables{};
+#endif
 
 class bitstream_reader
 {
@@ -275,6 +312,53 @@ public:
         return cnt;
     */
     }
+
+#ifdef RAWLENS_BANYAN_NEON
+    // JPEG XS codes a run of ones followed by a zero. A 32-bit
+    // lookahead suffices for every valid index into predict_lut_gtli.
+    uint32_t banyanUnary(bool& invalid) {
+        const unsigned n=__builtin_clzll((~w64)|1ULL);
+        if (n >= 32) { invalid=true; return 0; }
+        w64 <<= n+1;
+        bits_left -= n+1;
+        fill32();
+        return n;
+    }
+
+    // Consume a whole group per iteration. The bit reader guarantees
+    // 32 available bits per read, including an unaligned packet start.
+    bool banyanGroups(int32_t *out, const uint8_t *gcli, int count,
+                      int gtli, int scale, bitstream_reader& sign, bool& empty)
+    {
+        const auto& lut=banyanNikonTables;
+        const int32x4_t truncate=vdupq_n_s32(gtli-16), shift=vdupq_n_s32(scale);
+        for(int i=0;i<count;++i,out+=4) {
+            int n=int(gcli[i])-gtli;
+            if(n<=0) { vst1q_s32(out,vdupq_n_s32(0)); continue; }
+            if(gcli[i]>15) return false;
+            empty=false;
+            uint32_t hi=n>8 ? read((n-8)*4) : 0;
+            uint32_t lo=read(n>8 ? 32 : n*4);
+            uint64_t lanes=lut.unpack(lo);
+            if(n>4) lanes|=lut.unpack(lo>>16)<<4;
+            if(n>8) lanes|=(lut.unpack(hi)<<8) | (lut.unpack(hi>>16)<<12);
+            // OR all planes to find the four nonzero lanes. The sign
+            // stream contains no placeholders for omitted coefficients.
+            uint32_t mask=lo|hi;
+            mask|=mask>>16; mask|=mask>>8; mask|=mask>>4; mask&=15;
+            uint64_t flips=lut.signs[(mask<<4)|sign.peek(4)];
+            int consumed=__builtin_popcount(mask);
+            sign.w64<<=consumed; sign.bits_left-=consumed; sign.fill32();
+            uint32x4_t coeff=vmovl_u16(vcreate_u16(lanes));
+            coeff=vshlq_u32(vmulq_n_u32(coeff,lut.factors[n]),truncate);
+            coeff=vshlq_u32(coeff,shift);
+            int32x4_t neg=vmovl_s16(vcreate_s16(flips));
+            int32x4_t value=vreinterpretq_s32_u32(coeff);
+            vst1q_s32(out,vsubq_s32(veorq_s32(value,neg),neg));
+        }
+        return true;
+    }
+#endif
 
     // get dequantized coeff. for
     void get_coeffs_deadzone_dq_nosigns(
@@ -459,6 +543,9 @@ struct nikonhe_image
     int prequant;
     bool is_422;
     bool is_uniform_q;
+#ifdef RAWLENS_BANYAN_NEON
+    bool banyan;
+#endif
     bool signs_separate;
     bool is_run_mode_zero_coeff;
     bool is_nikonhe_long_packet_hdr;
@@ -2007,6 +2094,20 @@ err_code_t nikonhe_decode_gtli_gcli_coeffs(
         bool *seg_empty,
         const int max_seg)
 {
+    bool invalid=false;
+    const auto nextUnary=[&](){
+#ifdef RAWLENS_BANYAN_NEON
+        if (img->banyan) return bsr_gcli->banyanUnary(invalid);
+#endif
+        return bsr_gcli->read_unary_unsigned_bounded();
+    };
+    // The prediction table has a 4-bit previous group, 4-bit
+    // quantization level and 5-bit residual index. Reject damaged groups
+    // before looking up the next segment, including in the scalar reader.
+    const auto predict=[&](unsigned prev,unsigned level,unsigned residual) -> uint8_t {
+        if(prev>15 || level>15 || residual>31){invalid=true;return 0;}
+        return predict_lut_gtli[(level<<9)|(prev<<5)|residual];
+    };
     for (int seg_idx = 0; seg_idx < img->sp_seg_size[sp_idx]; ++seg_idx)
     {
         int current_seg = img->sp_seg[sp_idx][seg_idx];
@@ -2049,16 +2150,14 @@ err_code_t nikonhe_decode_gtli_gcli_coeffs(
                     seg_empty[current_seg] = true;
                     for (int i = 0; i < len_grp; ++i)
                     {
-                        gcli[i] = gtli_sb->data[current_sb] + bsr_gcli->read_unary_unsigned_bounded();
+                        gcli[i] = gtli_sb->data[current_sb] + nextUnary();
                         seg_empty[current_seg] = seg_empty[current_seg] && gcli[i]==0;
                     }
                     break;
                 case 0x53:
                     // vertical prediction, no significance
                     for (int i = 0; i < len_grp; ++i)
-                        gcli[i] = predict_lut_gtli[bsr_gcli->read_unary_unsigned_bounded()
-                                                   | (gcli_prev[i] << 5)
-                                                   | (gtli_sb->data[current_sb] << 9)];
+                        gcli[i] = predict(gcli_prev[i],gtli_sb->data[current_sb],nextUnary());
                     break;
                 case 0x71:
                     // prediction from 0, significance coding enabled
@@ -2072,7 +2171,7 @@ err_code_t nikonhe_decode_gtli_gcli_coeffs(
                         {
                             gcli[code_grp] = gtli_sb->data[current_sb];
                             if (!all_insignificant)
-                                gcli[code_grp] += bsr_gcli->read_unary_unsigned_bounded();
+                                gcli[code_grp] += nextUnary();
                         }
                     }
                     break;
@@ -2094,16 +2193,13 @@ err_code_t nikonhe_decode_gtli_gcli_coeffs(
                                 gcli[code_grp] = (img->is_run_mode_zero_coeff
                                                   || (seg_empty[pv_seg] && gtli_data <= gtli_sb->data[current_sb]))
                                                     ? gtli_sb->data[current_sb]
-                                                    : predict_lut_gtli[(gcli_prev[code_grp] << 5) |
-                                                                       (gtli_sb->data[current_sb] << 9)];
+                                                    : predict(gcli_prev[code_grp],gtli_sb->data[current_sb],0);
                             }
                             else
                             {
                                 gcli[code_grp] = seg_empty[pv_seg] && gtli_data <= gtli_sb->data[current_sb]
-                                                    ? gtli_sb->data[current_sb] + bsr_gcli->read_unary_unsigned_bounded()
-                                                    : predict_lut_gtli[bsr_gcli->read_unary_unsigned_bounded()
-                                                                               | (gcli_prev[code_grp] << 5)
-                                                                               | (gtli_sb->data[current_sb] << 9)];
+                                                    ? gtli_sb->data[current_sb] + nextUnary()
+                                                    : predict(gcli_prev[code_grp],gtli_sb->data[current_sb],nextUnary());
                             }
                         }
                     }
@@ -2118,6 +2214,7 @@ err_code_t nikonhe_decode_gtli_gcli_coeffs(
                 gcli[i] = std::max((uint8_t)bsr_gcli->read(BITS_IN_BITPLANE),
                                     gtli_sb->data[current_sb]);
         }
+        if(invalid) return NIKONHE_GENERIC_ERROR;
         if (bsr_data && coeffs_buff)
         {
             if (seg_empty[current_seg])
@@ -2134,6 +2231,14 @@ err_code_t nikonhe_decode_gtli_gcli_coeffs(
                 seg_empty[current_seg] = true;
                 uint8_t gtli = gtli_sb->data[img->seg_sb[current_seg]];
                 int scale = img->prequant;
+#ifdef RAWLENS_BANYAN_NEON
+                if(img->banyan) {
+                    if(!bsr_data->banyanGroups(coeffs_buff+4*ofs_grp,gcli_buff+ofs_grp,
+                                               len_grp,gtli,scale,*bsr_sign,seg_empty[current_seg]))
+                        return NIKONHE_GENERIC_ERROR;
+                    continue;
+                }
+#endif
                 for (int grp = ofs_grp; grp < ofs_grp + len_grp; ++grp)
                 {
                     int n_bits = gcli_buff[grp] - gtli;
@@ -3040,7 +3145,19 @@ void LibRaw::nikon_he_load_raw()
     decoder->output_line_stride = get_line_stride(rwidth) << 1;
     decoder->output_buffer = imgdata.rawdata.raw_image;
 
+#ifdef RAWLENS_BANYAN_NEON
+    // Select once before submitting any strips. Workers share only this
+    // read-only selection and the constant tables, never stream cursors.
+    const char* compat=getenv("RAWLENS_BANYAN_COMPAT");
+    auto& image=decoder->img;
+    image.banyan=(!compat || strcmp(compat,"1")) && image.n_comp==4 && !image.is_422 &&
+                 image.depth==14 && image.input_scale==16 && image.prequant>=0 && image.prequant<=8 &&
+                 image.signs_separate && image.is_uniform_q;
+#endif
     rv = nikonhe_decode_loop(decoder);
 	if(rv)
       throw LIBRAW_EXCEPTION_DECODE_RAW;
+#ifdef RAWLENS_BANYAN_NEON
+    banyanNikon=image.banyan;
+#endif
 }

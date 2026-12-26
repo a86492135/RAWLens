@@ -3,7 +3,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-let rawTypes = Set("cr3 cr2 crw arw srf sr2 nef nrw raf rw2 raw rwl orf pef dng 3fr fff iiq mos mrw x3f erf kdc dcr srw rwz mef gpr ari".split(separator:" ").map(String.init))
+let rawTypes = Set("cr3 cr2 crw arw arq srf sr2 nef nrw raf rw2 raw rwl orf pef dng 3fr fff iiq mos mrw x3f erf kdc dcr srw rwz mef gpr ari".split(separator:" ").map(String.init))
 let standardTypes = Set(["jpg","jpeg","heic","heif","png","tiff","tif"])
 extension URL {
     var supportsRawRecovery:Bool { isRAW }
@@ -16,7 +16,7 @@ struct Options: Codable, Equatable {
     var quality: Int32 = 11
     var prefetch = true, histogram = true, key = "q"
     var lock: Int32 = 0
-    static let defaultEV = 0.60
+    static let defaultEV = 0.00
     // Older versions stored manual overrides in thirds. Keep their exact
     // value until the user chooses a new exposure or restores defaults.
     private var exposureThirds:Int32?
@@ -53,12 +53,16 @@ struct Options: Codable, Equatable {
         }
     }
     static func evText(_ value:Double)->String{
-        value==0 ? "0 EV":String(format:"%+.2f EV",value)
+        evNumber(value)+" EV"
+    }
+    static func evNumber(_ value:Double)->String{
+        value==0 ? "0.00":String(format:"%+.2f",value)
     }
     var evPresets:[Double] {
-        let stops:[Double]=[-1,-2.0/3,-1.0/3,0,1.0/3,Self.defaultEV,2.0/3,1]
+        let stops:[Double]=[-1,-2.0/3,-1.0/3,Self.defaultEV,1.0/3,0.60,2.0/3,1]
         return stops.contains(ev) ? stops : (stops+[ev]).sorted()
     }
+    // Legacy useEngine3 is intentionally ignored by Codable. Preserve all other choices.
     var preferSystemRaw:Bool?
     var systemRaw:Bool {
         get {preferSystemRaw == true}
@@ -76,7 +80,7 @@ struct Options: Codable, Equatable {
     }
     var settings: RLSettings {
         RLSettings(metal: metal, demosaic: demosaic, sharpen: sharpen, embedded: embedded,
-                   dcp: dcp, xtrans: xtrans, noise: noise, quality: quality, tone: 1, locked: lock, disableChroma: !chroma, exposureEV: ev, luma: luma, preferSystem: systemRaw)
+                   dcp: dcp, xtrans: xtrans, noise: noise, quality: quality, tone: 1, locked: lock, disableChroma: !chroma, exposureEV: ev, luma: luma, preferSystem: systemRaw, engine3: true)
     }
     static func read() -> Options {
         guard let data = UserDefaults.standard.data(forKey:"options"),

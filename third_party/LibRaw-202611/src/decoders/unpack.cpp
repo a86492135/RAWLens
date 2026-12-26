@@ -23,6 +23,7 @@ int LibRaw::unpack(void)
 {
   CHECK_ORDER_HIGH(LIBRAW_PROGRESS_LOAD_RAW);
   CHECK_ORDER_LOW(LIBRAW_PROGRESS_IDENTIFY);
+  banyanCanon = banyanNikon = false; // RawLens macOS 2026-12-27
   try
   {
 
@@ -444,7 +445,10 @@ int LibRaw::unpack(void)
           (!strcasecmp(imgdata.idata.make, "Nikon") || !strcasecmp(imgdata.idata.make, "Hasselblad"))
           )
         C.maximum = 65535;
-      (this->*load_raw)();
+      // RawLens macOS 2026-12-27: an optional fixed-row kernel. Retain
+      // LibRaw's normal allocation, optical black levels and snapshot logic.
+      if (!decode_banyan_unpacked())
+        (this->*load_raw)();
       if (zero_rawimage)
         imgdata.rawdata.raw_image = 0;
       if (load_raw == &LibRaw::unpacked_load_raw &&

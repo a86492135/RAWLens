@@ -1,4 +1,5 @@
 // RawLens macOS port, adapted from src/ for Apple platforms, 2026-12-22. GPL-3.0-only.
+#include <cstring>
 using UINT = unsigned;
 struct Params{
     UINT w,h,flip,tone;
@@ -6,8 +7,25 @@ struct Params{
     float wb[4],rows[3][4];
     UINT nh,ns,sharp,xt,phases[36];
     float white,clipValue;UINT fixedWhite;float floorG;UINT crop[4];
+    UINT engine3;
+    float noiseRead2,noiseShot,headroom;
 };
-static_assert(sizeof(Params)==288);
+static_assert(sizeof(Params)==304 && offsetof(Params,engine3)==288);
+// Var(X) = read² + shot*X for black-subtracted, normalized raw before WB.
+// Tests/NoiseProbe.cpp, 154 full-resolution α1 II lossless files: median
+// shot/ISO = 3.033e-7. The intercept was unstable, so the read term is
+// conservative and heuristic for both models. Never extrapolate the fit.
+inline bool fieldProfile(LibRaw &raw){
+    const auto &d=raw.imgdata;
+    const char *unpack=raw.unpack_function_name();
+    const auto &c=d.color;
+    return !std::strcmp(d.idata.model,"ILCE-1M2") &&
+        unpack && !std::strcmp(unpack,"sony_ljpeg_load_raw()") &&
+        d.sizes.width==8660 && d.sizes.height==5784 &&
+        c.raw_bps==14 && c.black==512 && c.maximum==16383 &&
+        !(c.cblack[0]|c.cblack[1]|c.cblack[2]|c.cblack[3]) &&
+        d.other.iso_speed>=320 && d.other.iso_speed<=3200;
+}
 bool prepare(LibRaw& raw,const DecodeOptions&opt,Params&p){
     auto &d=raw.imgdata;
     auto &s=d.sizes;
@@ -67,6 +85,14 @@ bool prepare(LibRaw& raw,const DecodeOptions&opt,Params&p){
     }
     for(float&v:p.wb)v/=largest;
     p.clipValue=std::min({p.wb[0],p.wb[1],p.wb[2]});
+    p.engine3=opt.engine3 && !p.xt && p.tone==1;
+    if(p.engine3){
+        const bool field=fieldProfile(raw);
+        p.noiseShot=(field?3.03e-7f:3.8e-7f)*p.ns;
+        float read=std::max(1.25f/p.white,1.8f*p.noiseShot);
+        p.noiseRead2=read*read;
+        p.headroom=std::clamp(1.f-2.f*std::sqrt(p.noiseShot+p.noiseRead2),.88f,.98f);
+    }
     const double wide[3][3]={{.627452,.329249,.043299},{.069109,.919531,.011360},{.016398,.088030,.895572}};
     for(int a=0;a<3;a++)for(int b=0;b<3;b++){
         for(int k=0;k<3;k++)p.rows[a][b]+=float((p.tone?wide[a][k]:double(a==k))*c.rgb_cam[k][b]);
