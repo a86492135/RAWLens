@@ -21,6 +21,9 @@ it under the terms of the one of two licenses as you choose:
 #if defined(RAWLENS_MAC_DECODERS)
 #include <dispatch/dispatch.h>
 #include <mutex>
+#include <cstdlib>
+#include <cstring>
+#include <utility>
 #endif
 
 #ifdef _abs
@@ -160,6 +163,9 @@ struct CrxTile
 
 struct CrxImage
 {
+#ifdef RAWLENS_MAC_DECODERS
+  bool banyanL1;
+#endif
   uint8_t nPlanes;
   uint16_t planeWidth;
   uint16_t planeHeight;
@@ -1837,6 +1843,166 @@ int crxSetupSubbandData(CrxImage *img, CrxPlaneComp *planeComp, const CrxTile *t
   return 0;
 }
 
+#ifdef RAWLENS_MAC_DECODERS
+namespace {
+// Banyan: the full-resolution lossless Canon profile has four independent
+// L1 planes. Keep the Rice state in registers and use the two predictive
+// rows directly, without copying every decoded row to a third band buffer.
+bool banyanCanonLayout(const CrxImage &img)
+{
+  const char *compat = std::getenv("RAWLENS_BANYAN_COMPAT");
+  if ((compat && !std::strcmp(compat, "1")) || img.nPlanes != 4 ||
+      img.encType != 0 || img.nBits != 14 || img.levels != 0 ||
+      img.subbandCount != 1 || img.tileRows != 1 || img.tileCols != 1 ||
+      !img.tiles || !img.tiles->comps || img.tiles->width != img.planeWidth ||
+      img.tiles->height != img.planeHeight || img.planeWidth < 2 || img.planeHeight < 2 ||
+      4ULL * img.planeWidth * img.planeHeight > img.outBuf_lim)
+    return false;
+  for (unsigned i=0; i<4; ++i)
+  {
+    const auto &c = img.tiles->comps[i];
+    if (!img.outBufs[i] || !c.supportsPartial || c.roundedBitsMask ||
+        !c.subBands || c.subBands->dataSize <= 0 ||
+        c.subBands->width != img.planeWidth || c.subBands->height != img.planeHeight)
+      return false;
+  }
+  return true;
+}
+
+struct BanyanCanonReader
+{
+  CrxBitstream &s;
+  uint64_t window = 0;
+  unsigned bits = 0;
+  const uint8_t *ptr, *end;
+
+  explicit BanyanCanonReader(CrxBitstream &stream) : s(stream) { reload(); }
+
+  void reload()
+  {
+    window=s.bitData;
+    bits=s.bitsLeft;
+    ptr=s.mdatBuf+s.curPos;
+    end=s.mdatBuf+s.curBufSize;
+  }
+
+  void commit()
+  {
+    s.bitData=bits ? window & (~uint64_t(0)<<(64-bits)) : 0;
+    s.bitsLeft=bits;
+    s.curPos=unsigned(ptr-s.mdatBuf);
+  }
+
+  // A run is rare in a sensor plane. Use the checked band reader for
+  // the unary prefix and suffix so runs can cross a refill boundary.
+  int run(int &state, int remaining)
+  {
+    commit();
+    int n=0;
+    if (crxBitstreamGetBits(&s,1))
+    {
+      n=1;
+      while (crxBitstreamGetBits(&s,1))
+      {
+        n+=JS[state];
+        if (n>remaining) { n=remaining; break; }
+        if (state<31) ++state;
+        if (n==remaining) break;
+      }
+      if (n<remaining)
+      {
+        n+=crxBitstreamGetBits(&s,J[state]);
+        if (state>0) --state;
+        if (n>remaining) throw LIBRAW_EXCEPTION_IO_CORRUPT;
+      }
+    }
+    reload();
+    return n;
+  }
+
+  __attribute__((noinline)) unsigned boundary(unsigned k)
+  {
+    commit();
+    const unsigned q=crxBitstreamGetZeros(&s);
+    const unsigned result=q>=41 ? crxBitstreamGetBits(&s,21) :
+        (q<<k) | crxBitstreamGetBits(&s,k);
+    reload();
+    return result;
+  }
+
+  libraw_inline unsigned rice(unsigned k)
+  {
+    // Refill to 56..63 bits using an overlapping 64-bit load. The
+    // unused low byte is speculative: commit() masks it before handing
+    // off at a run, escape or buffer boundary. All ordinary symbols fit
+    // (at most 40 leading zeroes, one stop bit and 15 suffix bits).
+    if (__builtin_expect(end-ptr<8,0)) return boundary(k);
+    uint64_t next;
+    memcpy(&next,ptr,sizeof next);
+    window|=__builtin_bswap64(next)>>bits;
+    ptr+=(63-bits)/8;
+    bits|=56;
+    const unsigned q=__builtin_clzll(window|1);
+    const unsigned n=q+k+1;
+    if (__builtin_expect(q>=41,0)) return boundary(k);
+    const unsigned code=(q<<k) | (unsigned(window>>(64-n)) & ((1u<<k)-1));
+    window<<=n;
+    bits-=n;
+    return code;
+  }
+};
+
+int banyanCanonPlane(CrxImage *img, unsigned plane, CrxBandParam *bp)
+{
+  if (!bp || !bp->paramData || bp->subbandWidth!=img->planeWidth ||
+      bp->subbandHeight!=img->planeHeight) return -1;
+  const int w=img->planeWidth;
+  auto *cur=bp->paramData, *prev=cur+w+2;
+  BanyanCanonReader reader(bp->bitStream);
+  unsigned k=0;
+  int runState=0;
+  for (int y=0; y<img->planeHeight; ++y)
+  {
+    int left=cur[0]=y ? prev[1] : 0;
+    for (int x=1; x<=w; ++x)
+    {
+      int pred=left;
+      if (x<w && (y ? left==prev[x] && left==prev[x+1] : !left))
+      {
+        const int n=reader.run(runState,w+1-x);
+        for (int i=0; i<n; ++i) cur[x++]=left;
+        if (x>w) break;
+        pred=y ? prev[x] : 0;
+      }
+      else if (y)
+      {
+        const int top=prev[x], corner=prev[x-1];
+        // Median edge predictor, written without indirect indexing.
+        const int lo=left<top ? left : top, hi=left<top ? top : left;
+        pred=left+top-_constrain(corner,lo,hi);
+      }
+      const unsigned code=reader.rice(k);
+      left=pred+(int(code>>1) ^ -int(code&1));
+      // Bound the predictor before a damaged stream can overflow sums.
+      if (unsigned(left+(1<<26))>(1u<<27)) return -1;
+      cur[x]=left;
+      unsigned activity=code;
+      if (y && x<w)
+        activity=(code>>1)+unsigned(_abs(prev[x+1]-prev[x]));
+      // Twice the normalized activity distinguishes the half-unit
+      // threshold and both upward steps with just one variable shift.
+      const unsigned q=(activity*2)>>k;
+      const int next=int(k)+(q>=6)+(q>=12)-(q==0);
+      k=_constrain(next,0,15);
+    }
+    if (crxConvertPlaneLine(img,y,0,plane,cur+1,w)) return -1;
+    std::swap(cur,prev);
+  }
+  return 0;
+}
+} // namespace
+#endif
+
 int LibRaw::crxDecodePlane(void *p, uint32_t planeNumber)
 {
   CrxImage *img = (CrxImage *)p;
@@ -1853,6 +2019,10 @@ int LibRaw::crxDecodePlane(void *p, uint32_t planeNumber)
       // decode single tile
       if (crxSetupSubbandData(img, planeComp, tile, tileMdatOffset))
         return -1;
+#ifdef RAWLENS_MAC_DECODERS
+      if (img->banyanL1)
+        return banyanCanonPlane(img, planeNumber, planeComp->subBands->bandParam);
+#endif
 
       if (img->levels)
       {
@@ -2701,7 +2871,13 @@ void LibRaw::crxLoadRaw()
     throw LIBRAW_EXCEPTION_IO_CORRUPT;
 
   try {
+#ifdef RAWLENS_MAC_DECODERS
+    img.banyanL1=banyanCanonLayout(img);
+#endif
     crxLoadDecodeLoop(&img, hdr.nPlanes);
+#ifdef RAWLENS_MAC_DECODERS
+    banyanCanon=img.banyanL1;
+#endif
     if (img.encType == 3)
       crxLoadFinalizeLoopE3(&img, img.planeHeight);
   } catch (...) {

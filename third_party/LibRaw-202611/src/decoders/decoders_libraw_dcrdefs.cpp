@@ -147,12 +147,15 @@ void LibRaw::packed_tiled_dng_load_raw()
 void LibRaw::sony_ljpeg_load_raw()
 {
 #ifdef __APPLE__
+  // RawLens macOS 2026-12-27. Keep upstream allocation and metadata
+  // handling around the optional application-supplied decoder.
+  if (decode_sony_tiles()) return;
   // RawLens macOS, 2026-12-22. Only independent four-channel Sony JPEG
   // tiles with exact sensor coverage. Never share the input cursor or
   // predictor state between workers. Keep the original reader as fallback.
-  if (raw_image && tile_width==512 && tile_length==512 && raw_width%512==0 &&
-      raw_height%512==0 && raw_width && raw_height && !dng_version &&
-      !std::getenv("RAWLENS_SONY_SERIAL")) {
+  const bool fullTiles = raw_image && tile_width==512 && tile_length==512 &&
+      raw_width%512==0 && raw_height%512==0 && raw_width && raw_height && !dng_version;
+  if (fullTiles && !std::getenv("RAWLENS_SONY_SERIAL")) {
     const int nx=raw_width/512, nt=nx*(raw_height/512);
     const INT64 table=ftell(ifp), fileSize=ifp->size();
     bool cancelled=false;
@@ -270,6 +273,7 @@ void LibRaw::sony_ljpeg_load_raw()
     if(fseek(ifp,table+(decoded?4LL*nt:0),SEEK_SET))throw LIBRAW_EXCEPTION_IO_CORRUPT;
     if(decoded)return;
   }
+  const auto errorsBefore = libraw_internal_data.unpacker_data.data_error;
 #endif
 
   unsigned trow = 0, tcol = 0, jrow, jcol, row, col;
@@ -283,9 +287,26 @@ void LibRaw::sony_ljpeg_load_raw()
     if (tile_length < INT_MAX)
       fseek(ifp, get4(), SEEK_SET);
     if (!ljpeg_start(&jh, 0))
+    {
+#ifdef __APPLE__
+      // A failed parallel attempt may already have written part of the
+      // plane. Never publish it when the serial retry stops mid-image.
+      if (fullTiles)
+      {
+        ljpeg_end(&jh);
+        throw LIBRAW_EXCEPTION_IO_CORRUPT;
+      }
+#endif
       break;
+    }
     try
     {
+#ifdef __APPLE__
+      // Require full coverage, without imposing the fast decoder's table,
+      // precision or predictor restrictions on the compatibility reader.
+      if (fullTiles && (jh.clrs != 4 || jh.wide != 256 || jh.high != 256 || !jh.row))
+        throw LIBRAW_EXCEPTION_IO_CORRUPT;
+#endif
       for (row = jrow = 0; jrow < (unsigned)jh.high && trow+row < raw_height-1; jrow++, row += 2)
       {
         checkCancel();
@@ -308,6 +329,10 @@ void LibRaw::sony_ljpeg_load_raw()
     if ((tcol += tile_width) >= raw_width)
       trow += tile_length + (tcol = 0);
     ljpeg_end(&jh);
+#ifdef __APPLE__
+    if (fullTiles && libraw_internal_data.unpacker_data.data_error != errorsBefore)
+      throw LIBRAW_EXCEPTION_IO_CORRUPT;
+#endif
   }
 }
 

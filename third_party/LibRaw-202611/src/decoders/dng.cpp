@@ -148,6 +148,8 @@ void LibRaw::packed_dng_load_raw()
       packed_tiled_dng_load_raw();
       return;
   }
+  // RawLens macOS 2026-12-27. Only plain CFA strips are eligible.
+  if (decode_banyan_dng()) return;
 
   int ss = shot_select;
   shot_select = libraw_internal_data.unpacker_data.dng_frames[LIM(ss,0,(LIBRAW_IFD_MAXCOUNT*2-1))] & 0xff;
