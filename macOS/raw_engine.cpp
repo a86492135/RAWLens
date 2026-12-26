@@ -432,15 +432,18 @@ static double AgxSigmoid(double x) {
     return sgn * scale * e + py;
 }
 
-void BuildAgxYLut(float sceneGain, std::vector<float> &yLut,double exposureEV) {
+void BuildAgxYLut(float sceneGain, std::vector<float> &yLut,double exposureEV,bool extended) {
     const double factor=std::exp2(std::clamp(exposureEV,-1.0,1.0));
     const double sceneWhite=.18*std::exp2(6.5);
-    yLut.resize(65536);
+    // Extend the domain by one stop without sacrificing the original black
+    // precision. The camera matrix can drive a channel above sensor white.
+    const int entries = extended ? 131071 : 65536;
+    yLut.resize(entries);
     if (!(sceneGain > 0.0f)) sceneGain = 1.0f;
     // 场景曝光增益与 +0.7EV baseline exposure 一起折进 log2 输入：
     // 增益作用在 AgX 场景线性域，而不是先裁到 0..1 再放大。
     const double exposure = std::exp2(0.7) * (double)sceneGain;
-    for (int i = 0; i < 65536; ++i) {
+    auto sample = [&](int i) {
         const double v = (double)i / 65535.0;
         // yLut：线性通道 -> log2 -> sigmoid -> 2.4 线性化
         double xn = 0.0;
@@ -461,8 +464,28 @@ void BuildAgxYLut(float sceneGain, std::vector<float> &yLut,double exposureEV) {
         y = (y + lift) / (1.0 + lift);
         if (y < 0.0) y = 0.0;
         if (y > 1.0) y = 1.0;
-        yLut[i] = (float)y;
+        return (float)y;
+    };
+    if (!extended) {
+        for(int i=0;i<entries;i++) yLut[i]=sample(i);
+        return;
     }
+    // The upper portion of the shoulder is very smooth. Bound each interval
+    // to 1/512 of the input and evaluate every code near black. No per-pixel
+    // work is added to the GPU. See Tests/check.mm for the error bound.
+    // Do not interpolate across the slope discontinuity at scene white.
+    const double whiteCode=65535.*sceneWhite/(exposure*std::min(1.,factor));
+    const int knee=int(std::min(double(entries-1),whiteCode));
+    yLut[0]=sample(0);
+    for(int i=0;i<knee;){
+        int end=std::min(knee,i+std::max(1,i/512));
+        float a=yLut[i],b=sample(end);
+        yLut[end]=b;
+        float step=(b-a)/(end-i);
+        for(int j=i+1;j<end;j++)yLut[j]=a+(j-i)*step;
+        i=end;
+    }
+    if(knee<entries-1) std::fill(yLut.begin()+knee+1,yLut.end(),sample(knee+1));
 }
 
 const std::vector<uint16_t> &GetAgxOetf() {
@@ -1532,6 +1555,7 @@ static bool DecodeAttempt(bool allowResident,const std::wstring &path, const Dec
     img->externalDcp=external;
     img->openMs = t1 - t0;
     img->unpackMs = t2 - unpackStart;
+    img->decoder = raw->decoder();
     const int sharpenAmount = opt.sharpen ? opt.sharpenAmount : 0;
 
     if (!opt.demosaic) {

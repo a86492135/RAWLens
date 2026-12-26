@@ -21,34 +21,33 @@ struct AboutRawLens: View {
             Divider().padding(.vertical,16)
             Grid(alignment:.leading,horizontalSpacing:26,verticalSpacing:13) {
                 GridRow {
-                    Text("macOS 版开发").foregroundStyle(.secondary)
+                    Text("macOS 开发者").foregroundStyle(.secondary)
                     Text("Jingtian.W").font(.system(size:16,weight:.semibold)).foregroundStyle(mint).textSelection(.enabled)
                 }
                 GridRow {
-                    Text("原版开发").foregroundStyle(.secondary)
-                    Text("9v7dvs8mp4-a11y").textSelection(.enabled)
+                    Text("RAW 解码器").foregroundStyle(.secondary)
+                    Text("Banyan·榕").font(.system(size:15,weight:.medium)).textSelection(.enabled)
+                        .help("单张照片的「解码器」一栏显示实际使用的路径。不支持的布局自动使用兼容解码。")
                 }
                 GridRow {
-                    Text("图像处理").foregroundStyle(.secondary)
-                    Text("LibRaw 0.23 快照 202611  ·  Metal")
+                    Text("Mac 显影").foregroundStyle(.secondary)
+                    Text("RawLens 3  ·  Metal").help("支持的 Bayer RAW 使用 Metal，保留 CPU 和系统 RAW 路径")
                 }
             }.font(.system(size:13))
             Divider().padding(.vertical,20)
             HStack {
-                Link(destination:URL(string:"https://github.com/9v7dvs8mp4-a11y/RawLens")!){
-                    Label("原始项目",systemImage:"arrow.up.right.square")
-                }
+                Text("开源软件 · 不提供担保").foregroundStyle(.secondary)
                 Spacer()
-                Button("开源许可  ·  GPL-3.0-only"){
+                Button("许可与声明 · GPL-3.0"){
                     if let dir=Bundle.main.resourceURL {
-                        let files=["LICENSE","LICENSE.LGPL","LICENSE.CDDL","LICENSE.X3F","LICENSE.libjpeg-turbo.md","README.ijg","THIRD_PARTY.md"].map {dir.appendingPathComponent($0)}
+                        let files=["COPYRIGHT","UPSTREAM","LICENSE","LICENSE.LGPL","LICENSE.CDDL","LICENSE.X3F","LICENSE.libjpeg-turbo.md","README.ijg","THIRD_PARTY.md"].map {dir.appendingPathComponent($0)}
                         NSWorkspace.shared.activateFileViewerSelecting(files)
                     }
                 }.buttonStyle(.plain).help("在访达中查看开源许可和第三方声明")
             }.foregroundStyle(mint).tint(mint).font(.system(size:12))
         }
         .padding(.horizontal,34).padding(.top,8).padding(.bottom,24)
-        .frame(width:378)
+        .frame(width:384)
         .background(LinearGradient(colors:[Color(red:0.13,green:0.16,blue:0.18),Color(white:0.115)],startPoint:.top,endPoint:.center))
         .preferredColorScheme(.dark)
     }

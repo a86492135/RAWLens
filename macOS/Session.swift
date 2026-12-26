@@ -269,6 +269,23 @@ final class Session:ObservableObject {
     }
     private var direction=1
     private var frameCost=0
+    private let exposurePreparation=DispatchQueue(label:"RawLens.Exposure",qos:.utility)
+    private func prepareExposureIfIdle(_ photo:Photo){
+        guard opts.prefetch,photo.frame?.canPrepareExposure == true else{return}
+        let generation=token
+        // Never retain a discarded large frame through a delay or a queue
+        // backlog. The photo and its request must still be current at dwell.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.35){ [weak self,weak photo] in
+            guard let self,let photo,self.current === photo,self.token==generation,
+                  !self.grid,!self.adjusting,self.opts.prefetch,let frame=photo.frame,
+                  !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+            else{return}
+            self.exposurePreparation.async { [weak frame] in
+                autoreleasepool { _ = frame?.prepareExposure() }
+            }
+        }
+    }
     private func requestPhotos(_ url:URL,source:Photo?=nil,neighbours:Bool=true){
         var urls=[url]
         if neighbours && opts.prefetch {
@@ -293,6 +310,7 @@ final class Session:ObservableObject {
             if self.current !== result {
                 self.frameCost=result.cost
                 self.selection=Selection(index:self.index,current:result)
+                self.prepareExposureIfIdle(result)
             }
         }
     }
@@ -337,6 +355,7 @@ final class Session:ObservableObject {
             preview=pipe.cachedPreview(url) ?? pipe.small.object(forKey:key)?.cgImage(forProposedRect:nil,context:nil,hints:nil)
         }
         selection=Selection(index:target,current:hit,quick:preview)
+        if let hit {prepareExposureIfIdle(hit)}
         let now=ProcessInfo.processInfo.systemUptime
         let rapid=now-lastMove<0.155
         lastMove=now

@@ -116,6 +116,18 @@ struct Inspector:View {
                 Text(adjustment>0 ? String(format:"调曝光 %.0f ms",adjustment) : String(format:"总计 %.0f ms",f.ms))
                     .font(.system(size:12)).monospacedDigit()
             }.padding(.vertical,14)
+            if s.raw && !f.previewOnly && !f.systemRaw {
+                Divider()
+                Button { s.change { $0.sharpen.toggle() } } label: {
+                    HStack {
+                        Label("捕获锐化",systemImage:"triangle.lefthalf.filled")
+                        Spacer()
+                        Text(s.opts.sharpen ? "50" : "关闭").monospacedDigit()
+                        Image(systemName:s.opts.sharpen ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(s.opts.sharpen ? Color.mint : Color.secondary)
+                    }.font(.system(size:13)).padding(.vertical,12).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("切换 RAW 锐化（50 / 关闭）  S")
+            }
             if f.gain>0{
                 Divider()
                 Button{ s.lockGain() }label:{
@@ -198,7 +210,7 @@ private struct ExposureEditor:View {
     @StateObject private var entry=Entry()
     @FocusState private var focused:Bool
 
-    private var number:String {String(format:"%+.2f",s.opts.ev)}
+    private var number:String {Options.evNumber(s.opts.ev)}
     private func commit(step:Int=0) {
         let input=focused ? entry.value:number
         let parsed=input==number ? s.opts.ev:Options.parseExposure(input)
@@ -251,8 +263,11 @@ private struct ExposureEditor:View {
             .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(focused ? Color.accentColor:Color.white.opacity(0.18)))
             .help("输入 −1 至 +1 之间的数值  回车确认  Esc 取消")
             .contextMenu{
-                Button("归零"){entry.value="0";focused=false;s.change{$0.ev=0}}
-                Button("恢复默认曝光"){entry.value="+0.60";focused=false;s.change{$0.ev=Options.defaultEV}}
+                Button("恢复默认曝光（0.00 EV）"){
+                    entry.value=Options.evNumber(Options.defaultEV)
+                    focused=false
+                    s.change{$0.ev=Options.defaultEV}
+                }
             }
             stepButton(1)
         }.font(.system(size:13)).buttonStyle(.plain).padding(.vertical,10)

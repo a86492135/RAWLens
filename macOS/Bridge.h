@@ -6,7 +6,7 @@ typedef struct {
     int quality, tone, locked;
     bool disableChroma;
     double exposureEV;
-    bool luma, preferSystem;
+    bool luma, preferSystem, engine3;
 } RLSettings;
 @interface RLFrame : NSObject
 @property(nonatomic,readonly,nullable) CGImageRef image;
@@ -21,6 +21,9 @@ typedef struct {
 @property(nonatomic) double ms;
 @property(nonatomic, readonly) NSUInteger linearCost;
 @property(nonatomic, readonly) double adjustmentMs;
+@property(nonatomic, readonly) BOOL canPrepareExposure;
+// May allocate a transient scene plane. Call only on a background queue.
+- (BOOL)prepareExposure;
 @end
 @interface RLRequest : NSObject
 - (void)cancel;

@@ -228,7 +228,7 @@ struct Workbench:View {
                 }
             }
             option("X-Trans 加速（实验）   X",\.xtrans)
-            option("捕获锐化   S",\.sharpen)
+            option("捕获锐化 50   S",\.sharpen)
             option("抑制亮度噪点",\.luma)
             option("自动彩噪抑制",\.chroma)
             option("小波降噪（CPU）",\.noise)
