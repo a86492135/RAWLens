@@ -3,6 +3,20 @@ set -eu
 cd "$(dirname "$0")/.."
 bash compile.sh
 bash Tests/check-decoders.sh "$@"
+python3 Tests/BanyanFixtures.py .build/banyan-dng
+for test in BanyanDNG BanyanRows; do
+    clang++ -std=c++17 -O2 -DUSE_JPEG -DUSE_ZLIB -DUSE_X3FTOOLS -DRAWLENS_MAC_DECODERS \
+      -I../third_party/LibRaw-202611 "Tests/$test.cpp" .build/libraw/libraw.a -lz -o ".build/$test"
+done
+.build/BanyanDNG .build/banyan-dng/*.dng
+.build/BanyanRows
+clang++ -std=c++17 -O2 -Wall -Wextra -Werror Tests/SonyTile.cpp -o .build/test-sony-tile
+.build/test-sony-tile
+if [ -n "${RAWLENS_ARW_FIXTURE:-}" ]; then
+    clang++ -std=c++17 -O2 -DUSE_JPEG -DUSE_ZLIB -DUSE_X3FTOOLS -DRAWLENS_MAC_DECODERS \
+      -I../third_party/LibRaw-202611 Tests/SonyFallback.cpp .build/libraw/libraw.a -lz -o .build/test-sony-fallback
+    .build/test-sony-fallback "$RAWLENS_ARW_FIXTURE"
+fi
 python3 Tests/make_fixture.py .build/fixtures
 cat Detail.h Develop.metal > .build/Develop.metal
 clang++ -fobjc-arc -std=c++17 Tests/check.mm .build/libRawLens.a -lz -framework Foundation -framework Metal -framework CoreGraphics -framework CoreImage -o .build/check
@@ -26,3 +40,5 @@ swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path .build/
 .build/large-folders
 clang++ -std=c++17 -O2 -DUSE_JPEG -DUSE_ZLIB -DUSE_X3FTOOLS -DRAWLENS_MAC_DECODERS -I../third_party/LibRaw-202611 Tests/Focus.cpp .build/libraw/libraw.a -lz -o .build/focus
 .build/focus
+bash Tests/series.sh --compile-only
+echo "PASS local series CLI build"

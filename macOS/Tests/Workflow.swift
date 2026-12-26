@@ -1,15 +1,85 @@
 import AppKit
+import ImageIO
 @main enum Test {
+    // Minimal uncompressed Sony TIFF with four samples per pixel, no
+    // embedded JPEG or maker notes. Exercises ARQ routing and full decode.
+    private static func syntheticARQ() -> Data {
+        let w=512, h=320
+        let entries=[
+            [256,4,1,w], [257,4,1,h], [258,3,4,170], [259,3,1,1],
+            [262,3,1,32892], [271,2,5,178], [272,2,10,183], [273,4,1,193],
+            [274,3,1,1], [277,3,1,4], [278,4,1,h], [279,4,1,w*h*8], [284,3,1,1]
+        ]
+        var data=Data([73,73,42,0,8,0,0,0])
+        func put(_ value:Int, _ bytes:Int) {
+            for i in 0..<bytes {data.append(UInt8(truncatingIfNeeded:value>>(i*8)))}
+        }
+        put(entries.count,2)
+        for e in entries {put(e[0],2);put(e[1],2);put(e[2],4);put(e[3],4)}
+        put(0,4)
+        for _ in 0..<4 {put(16,2)}
+        data.append(contentsOf:"SONY\0ILCE-7RM3\0".utf8)
+        precondition(data.count==193)
+        data.append(Data(repeating:7,count:w*h*8))
+        return data
+    }
+
+    private static func checkCameraFiles() throws {
+        let fm=FileManager.default
+        let dir=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try fm.createDirectory(at:dir,withIntermediateDirectories:false)
+        defer {try? fm.removeItem(at:dir)}
+        // Independent of the application set so removing an extension fails.
+        let expected="cr3 cr2 crw arw arq srf sr2 nef nrw raf rw2 raw rwl orf pef dng 3fr fff iiq mos mrw x3f erf kdc dcr srw rwz mef gpr ari".split(separator:" ").map(String.init)
+        precondition(rawTypes.isDisjoint(with:standardTypes))
+        var names=Set<String>()
+        for (index,ext) in expected.enumerated() {
+            let suffix=ext.prefix(1).uppercased()+ext.dropFirst()
+            let file=dir.appendingPathComponent("相机-\(index).\(suffix)")
+            precondition(file.supportsRawRecovery && MediaScope.raw.accepts(file))
+            try (ext=="arq" ? syntheticARQ() : Data()).write(to:file)
+            names.insert(file.lastPathComponent)
+            if ext=="arq" {
+                let photo=Photo(file,Options())
+                precondition(photo.image != nil && !photo.previewOnly && photo.error.isEmpty,
+                             "ARQ full decode failed: \(photo.error)")
+            }
+        }
+        for ext in ["JPG","heic","png","xmp","mov","mp4","zip","txt"] {
+            let other=dir.appendingPathComponent("other."+ext)
+            precondition(!other.isRAW && !other.supportsRawRecovery)
+            try Data().write(to:other)
+        }
+        let folder=try FolderFiles(dir)
+        let raw=folder.images.filter(MediaScope.raw.accepts)
+        precondition(Set(raw.map(\.lastPathComponent))==names)
+        precondition(folder.images.count==names.count+3)
+        print("PASS folder scan for \(names.count) RAW suffixes and synthetic four-channel Sony ARQ")
+    }
+
     static func main() throws {
+        try checkCameraFiles()
         var opts=Options()
-        precondition(opts.settings.exposureEV==0.60 && Options.evText(opts.ev)=="+0.60 EV")
+        precondition(opts.settings.exposureEV==0 && Options.evText(opts.ev)=="0.00 EV")
+        precondition(Options.evNumber(-0.0)=="0.00" && Options.evNumber(0.6)=="+0.60")
+        precondition(opts.evPresets.filter{$0==0}.count==1 && Set(opts.evPresets).count==opts.evPresets.count)
+        let afterSave=try JSONDecoder().decode(Options.self,from:JSONEncoder().encode(opts))
+        precondition(afterSave.ev==0)
         let defaults=try JSONEncoder().encode(opts)
         var legacy=try JSONSerialization.jsonObject(with:defaults) as! [String:Any]
+        precondition(legacy["useEngine3"] == nil && opts.settings.engine3)
+        precondition(opts.settings.sharpen)
+        legacy["useEngine3"]=false
+        legacy["sharpen"]=false
+        let recovered=try JSONDecoder().decode(Options.self,from:JSONSerialization.data(withJSONObject:legacy))
+        precondition(recovered.settings.engine3 && !recovered.settings.sharpen)
+        precondition(!opts.canReExpose(as:recovered))
+        legacy["sharpen"]=true
         for thirds in -3...3 {
             legacy["exposureThirds"]=thirds
             let data=try JSONSerialization.data(withJSONObject:legacy)
             opts=try JSONDecoder().decode(Options.self,from:data)
-            precondition(opts.ev==Double(thirds)/3 && opts.evPresets.contains(0.60))
+            precondition(opts.settings.engine3 && opts.ev==Double(thirds)/3 && opts.evPresets.contains(0.60))
             opts.ev=0.6
             let saved=try JSONEncoder().encode(opts)
             let restored=try JSONDecoder().decode(Options.self,from:saved)
@@ -33,7 +103,7 @@ import AppKit
         precondition(changed.ev==0.55 && Options().canReExpose(as:changed))
         changed.sharpen.toggle()
         precondition(!Options().canReExpose(as:changed))
-        print("PASS +0.60 EV default, legacy settings, bounds and 0.10 EV controls")
+        print("PASS 0.00 EV default, legacy settings, bounds and 0.10 EV controls")
         let dir=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent(".build/fixtures")
         let sample=dir.appendingPathComponent("测试 01.dng")
         let tsv=dir.appendingPathComponent(UUID().uuidString+".tsv")
@@ -92,8 +162,15 @@ import AppKit
         waitFor{complete.contains(missing) && pipe.cache.object(forKey:files[0] as NSURL) != nil}
         pipe.clear()
         print("PASS rapid prefetch cancellation, overlapping decode, failed foreground recovery")
-        let png=Photo(URL(fileURLWithPath:"../docs/RawLens.png"),Options())
-        precondition(png.image?.width==256 && png.hist.count==1024)
+        let icon=URL(fileURLWithPath:"../docs/RawLens.png")
+        let png=Photo(icon,Options())
+        guard let source=CGImageSourceCreateWithURL(icon as CFURL,nil),
+              let props=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [String:Any],
+              let width=props[kCGImagePropertyPixelWidth as String] as? Int,
+              let height=props[kCGImagePropertyPixelHeight as String] as? Int else {
+            fatalError("Missing or unreadable icon")
+        }
+        precondition(png.image?.width==width && png.image?.height==height && png.hist.count==1024)
         print("PASS ImageIO")
         precondition(URL(fileURLWithPath:"sample.NeF").supportsRawRecovery)
         precondition(URL(fileURLWithPath:"sample.cR3").supportsRawRecovery)
@@ -106,7 +183,7 @@ import AppKit
         let stored=try JSONEncoder().encode(compatibility)
         let roundTrip=try JSONDecoder().decode(Options.self,from:stored)
         precondition(roundTrip.settings.preferSystem && roundTrip.ev==Options.defaultEV)
-        for suffix in ["NEF","CR3","DNG","ARW","RAF","RW2","X3F"] {
+        for suffix in ["NEF","CR3","DNG","ARW","ARQ","RAF","RW2","X3F","ORF","PEF","3FR","IIQ"] {
             let invalid=dir.appendingPathComponent(UUID().uuidString+"."+suffix)
             defer {try? FileManager.default.removeItem(at:invalid)}
             try Data("not a photo".utf8).write(to:invalid)
@@ -118,7 +195,10 @@ import AppKit
         print("PASS RAW routing, preferences, invalid input and cancellation")
         for argument in CommandLine.arguments.dropFirst() {
             let file=URL(fileURLWithPath:argument)
-            if !file.supportsRawRecovery {continue}
+            if !file.supportsRawRecovery {
+                print("SKIP non-RAW filename extension: \(file.pathExtension)")
+                continue
+            }
             let cancelledPhoto=Photo(file,compatibility,request:cancelled)
             precondition(cancelledPhoto.image == nil && !cancelledPhoto.previewOnly)
             for system in [false,true] {
@@ -137,7 +217,7 @@ import AppKit
                     } else {
                         precondition(result.gain>0)
                     }
-                    print("PASS \(file.pathExtension) \(result.engine) \(image.width)×\(image.height)")
+                    print("PASS \(file.pathExtension) \(result.previewOnly ? "embedded preview" : "full decode") \(result.engine) \(image.width)×\(image.height)")
                 }
             }
         }
