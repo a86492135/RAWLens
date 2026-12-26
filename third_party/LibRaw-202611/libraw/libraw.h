@@ -388,6 +388,13 @@ protected:
   int crxDecodePlane(void *, uint32_t planeNumber);
   virtual void crxLoadFinalizeLoopE3(void *, int);
   void crxConvertPlaneLineDf(void *, int);
+  // RawLens macOS 2026-12-27. Optional Sony payload override. Return false
+  // with the original input position to use the regular decoder.
+  virtual bool decode_sony_tiles() { return false; }
+  // RawLens macOS 2026-12-27: only mark paths actually used for this frame.
+  bool banyanCanon = false, banyanNikon = false;
+  virtual bool decode_banyan_dng() { return false; }
+  virtual bool decode_banyan_unpacked() { return false; }
   /* Panasonic Compression 8 parallel decoder stubs*/
   virtual void pana8_decode_loop(void*);
   int pana8_decode_strip(void*, int); // return: 0 if OK, non-zero on error
