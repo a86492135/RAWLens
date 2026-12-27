@@ -234,7 +234,7 @@ extern "C" NSString *QualityReport(NSString *folder) {
             [out appendFormat:@"ISO %d %@ [%@] p50=%.2fms (%.2f-%.2f)%@\n",iso,
                 mode?@"engine3":@"baseline",engine[mode],times[2],times[0],times[4],metrics[mode]];
         }
-        if (![engine[0] isEqualToString:@"Metal · 边缘导向"] || ![engine[1] isEqualToString:@"Metal · RawLens 3"])
+        if (![engine[0] isEqualToString:@"Metal · 边缘导向"] || ![engine[1] isEqualToString:RLAlderMetalLabel])
             [out appendString:@"WARNING fallback detected, not a Metal comparison\n"];
     }
     if (!checkExposure([folder stringByAppendingPathComponent:@"RLQuality-3200.dng"],s))
@@ -255,7 +255,7 @@ int main(int argc,char **argv) {
         NSString *report=QualityReport(@(argv[1]));
         puts(report.UTF8String);
         return [report containsString:@"ERROR"] || [report containsString:@"WARNING"] ||
-               ![report containsString:@"engine3 [Metal · RawLens 3]"];
+               ![report containsString:[NSString stringWithFormat:@"engine3 [%@]", RLAlderMetalLabel]];
     }
 }
 #endif

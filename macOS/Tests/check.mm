@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cmath>
 #include "../Detail.h"
+#include "../Banyan.h"
 #include "../raw_engine.h"
 static void checkDetail(NSString* path,RLSettings s) {
     s.metal=false;s.locked=2048;s.sharpen=true;
@@ -108,6 +109,14 @@ static void checkExtendedAgX(){
     printf("PASS extended AgX LUT, maximum linear error %.8g\n",error);
 }
 int main(int argc, char **argv){@autoreleasepool{
+    assert([RLAlderName hasPrefix:@"Alder·赤杨 "] && [RLBanyanName hasPrefix:@"Banyan·榕 "]);
+    assert([RLAlderMetalLabel isEqualToString:[@"Metal · " stringByAppendingString:RLAlderName]]);
+    for (auto path : {banyan::Decoder::nikonHE, banyan::Decoder::canonCRX, banyan::Decoder::sonyLossless}) {
+        NSString *decoder=[NSString stringWithUTF8String:banyan::name(path)];
+        assert([decoder hasPrefix:[RLBanyanName stringByAppendingString:@" / "]]);
+    }
+    assert([@(banyan::name(banyan::Decoder::compatibility)) isEqualToString:@"LibRaw"]);
+    NSLog(@"PASS engine labels %@ / %@", RLAlderMetalLabel, RLBanyanName);
     checkExtendedAgX();
     NSLog(@"%@",RLMetalStatus());
     RLSettings s={YES,YES,YES,NO,NO,NO,NO,11,1,0};
