@@ -13,7 +13,7 @@ macOS 版由 Jingtian.W 在 [RawLens 2.0.5 的源代码快照](https://github.co
 - 「用 Photoshop 打开原片」调用用户另行安装的应用。RawLens 不附带 Photoshop、Adobe Camera Raw 或 Adobe 相机配置文件。
 - 部分解码验证使用 [raw.pixls.us](https://raw.pixls.us/) 提供的 [CC0](https://creativecommons.org/publicdomain/zero/1.0/) 样片。编号与测试范围见[相机与样片](macOS/Tests/CameraCoverage.md)，原片不随项目分发。
 
-以下记录保留旧版 macOS 与 Windows 源码的来源、改动和许可。部分旧版适配层及测试现存于 [tools/legacy35](tools/legacy35/)，下文使用当时的文件路径。当前 macOS 应用的构建范围不改变仓库中各历史文件的许可。
+以下记录保留旧版 macOS 与 Windows 源码的来源、改动和许可。[3.5 使用说明](tools/legacy35/使用说明.txt)仅供回查。早期适配层与测试可在 [3.2.0 源码](https://github.com/a86492135/RawLens-MacOS/tree/v3.2.0/macOS) 查阅，下文使用当时的文件路径。当前 macOS 应用的构建范围不改变仓库中各历史文件的许可。
 
 ## macOS 3.5.0 及更早版本的解码依赖
 
