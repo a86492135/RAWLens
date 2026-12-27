@@ -111,10 +111,11 @@ struct Inspector:View {
         VStack(spacing:0){
             HStack{
                 Text(f.engine).font(.system(size:12,weight:.medium)).foregroundStyle(.mint)
+                    .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
                 Spacer()
                 let adjustment=f.frame?.adjustmentMs ?? 0
                 Text(adjustment>0 ? String(format:"调曝光 %.0f ms",adjustment) : String(format:"总计 %.0f ms",f.ms))
-                    .font(.system(size:12)).monospacedDigit()
+                    .font(.system(size:12)).monospacedDigit().fixedSize()
             }.padding(.vertical,14)
             if s.raw && !f.previewOnly && !f.systemRaw {
                 Divider()

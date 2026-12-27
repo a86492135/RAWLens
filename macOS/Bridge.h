@@ -1,6 +1,9 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 NS_ASSUME_NONNULL_BEGIN
+FOUNDATION_EXPORT NSString * const RLAlderName;
+FOUNDATION_EXPORT NSString * const RLBanyanName;
+FOUNDATION_EXPORT NSString * const RLAlderMetalLabel;
 typedef struct {
     bool metal, demosaic, sharpen, embedded, dcp, xtrans, noise;
     int quality, tone, locked;

@@ -4,6 +4,11 @@
 #include "raw_engine.h"
 #include "ParallelRaw.h"
 #include "AFFrame.h"
+#include "EngineVersions.h"
+
+NSString * const RLAlderName = @RL_ALDER_LABEL;
+NSString * const RLBanyanName = @RL_BANYAN_LABEL;
+NSString * const RLAlderMetalLabel = @"Metal · " RL_ALDER_LABEL;
 
 // Decode sensor data, never the camera JPEG. Render directly into the
 // 16-bit buffer used by the same AgX path as native LibRaw frames.
@@ -101,7 +106,7 @@ static NSArray<NSValue *> *Regions(const af::Regions &focus) {
     if(d.exposureSource) _payload=data;
     self.ms=d.totalMs; self.gain=d.sceneGain;
     self.systemRaw=d.systemRaw;
-    self.engine=d.systemRaw?@"macOS RAW · AgX":d.engine3?@"Metal · RawLens 3":d.metal?(d.quality==90?@"Metal · X-Trans":@"Metal · 边缘导向"):(d.cfa?@"CPU · CFA":@"CPU · LibRaw");
+    self.engine=d.systemRaw?@"macOS RAW · AgX":d.engine3?RLAlderMetalLabel:d.metal?(d.quality==90?@"Metal · X-Trans":@"Metal · 边缘导向"):(d.cfa?@"CPU · CFA":@"CPU · LibRaw");
     auto rows=[NSMutableArray array];
     for(auto &kv:d.exif.rows){
         auto key=@(NarrowUtf8(kv.first).c_str());

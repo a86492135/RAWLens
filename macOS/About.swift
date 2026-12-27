@@ -26,12 +26,13 @@ struct AboutRawLens: View {
                 }
                 GridRow {
                     Text("RAW 解码器").foregroundStyle(.secondary)
-                    Text("Banyan·榕").font(.system(size:15,weight:.medium)).textSelection(.enabled)
+                    Text(RLBanyanName as String).font(.system(size:15,weight:.medium)).textSelection(.enabled)
                         .help("单张照片的「解码器」一栏显示实际使用的路径。不支持的布局自动使用兼容解码。")
                 }
                 GridRow {
-                    Text("Mac 显影").foregroundStyle(.secondary)
-                    Text("RawLens 3  ·  Metal").help("支持的 Bayer RAW 使用 Metal，保留 CPU 和系统 RAW 路径")
+                    Text("RAW 显影").foregroundStyle(.secondary)
+                    Text(RLAlderName as String).font(.system(size:15,weight:.medium)).textSelection(.enabled)
+                        .help("支持的 Bayer RAW 使用 Metal，保留 CPU 和系统 RAW 路径")
                 }
             }.font(.system(size:13))
             Divider().padding(.vertical,20)
