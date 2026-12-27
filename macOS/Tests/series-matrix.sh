@@ -7,6 +7,7 @@ Usage from macOS:
   bash Tests/series-matrix.sh [--no-build] SUITE [m|seq|keep|all] [RUNS]
   bash Tests/series-matrix.sh [--no-build] --files m RUNS Z8 Z8HE Z9HE R6 R5C SONY
   bash Tests/series-matrix.sh [--no-build] --files seq|keep RUNS ARW1 ARW2 ARW3 ARW4 ARW5
+  bash Tests/series-matrix.sh [--no-build] --files long RUNS FILE [FILE ...]
   bash Tests/series-matrix.sh --compile-only
 See Tests/Series.md for input aliases and timing conventions.
 TXT
@@ -28,6 +29,7 @@ if [ "$build" != only ];then
         case "$mode" in
             m) [ "$#" -eq 6 ] || usage; mixed=("$@");;
             seq|keep) [ "$#" -eq 5 ] || usage; burst=("$@");;
+            long) [ "$#" -ge 1 ] || usage; burst=("$@");;
             *) usage;;
         esac
     else

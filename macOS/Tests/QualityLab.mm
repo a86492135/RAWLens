@@ -93,28 +93,37 @@ void edges(Image image, NSMutableString *out) {
 // Normalize to each orientation's low-frequency response before averaging.
 void texture(Image image, NSMutableString *out) {
     constexpr int cycles[2][4] = {{6,18,24,33},{4,13,17,23}};
-    double relative[3] = {};
+    double relative[3] = {}, signal = 0, residual = 0;
     Patch fine;
     for (int row=0; row<4; ++row) {
         double reference = 0;
         for (int col=0; col<4; ++col) {
             double a = 0, b = 0;
+            Stats luma;
             for (int j=16; j<112; ++j) for (int i=48; i<336; ++i) {
                 const int x = col*384+i, y = 512+row*128+j;
                 const int axis[] = {x,y,x+y,x-y};
                 const double phase = 2*M_PI*cycles[row/2][col]*axis[row]/96;
                 const auto p = image(x,y);
+                luma.add(p.y());
                 a += p.y()*std::sin(phase);
                 b += p.y()*std::cos(phase);
                 if (col) fine.add(p);
             }
             const double amplitude = 2*std::hypot(a,b)/(288*96);
             if (!col) reference = amplitude;
-            else relative[col-1] += reference > .01 ? 25*amplitude/reference : NAN;
+            else {
+                relative[col-1] += reference > .01 ? 25*amplitude/reference : NAN;
+                // The phase is known. Count only in-phase contrast, with
+                // noise, phase errors and distortion in a separate RMS.
+                const double aligned = 2*a/(288*96);
+                signal += aligned/12;
+                residual += std::max(0., luma.variance()-.5*aligned*aligned)/12;
+            }
         }
     }
-    [out appendFormat:@" detail%%=%.1f/%.1f/%.1f textureC=%.2f",
-        relative[0],relative[1],relative[2],fine.chromaNoise()];
+    [out appendFormat:@" detail%%=%.1f/%.1f/%.1f textureC=%.2f fineAmplitude=%.3f fineResidual=%.3f",
+        relative[0],relative[1],relative[2],fine.chromaNoise(),signal,std::sqrt(residual)];
 }
 
 NSString *measure(CGImageRef cg) {
@@ -242,6 +251,18 @@ extern "C" NSString *QualityReport(NSString *folder) {
         if (![engine[0] isEqualToString:RLAlderMetalLabel] || ![engine[1] isEqualToString:RLAlderMetalLabel])
             [out appendString:@"WARNING fallback detected, not a Metal comparison\n"];
     }
+    // Keep support for old manually prepared three-target folders.
+    NSString *weak = [folder stringByAppendingPathComponent:@"RLQuality-Weak-12800.dng"];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:weak]) {
+        for (int amount : {50,65}) @autoreleasepool {
+            RLSettings selected=s;
+            selected.sharpen=true; selected.sharpenAmount=amount;
+            RLFrame *frame=RLDecode(weak,selected);
+            if (frame.image && [frame.engine isEqualToString:RLAlderMetalLabel])
+                [out appendFormat:@"ISO 12800 weak sharpen%d%@\n",amount,measure(frame.image)];
+            else [out appendString:@"ERROR weak texture target unavailable on Metal\n"];
+        }
+    } else [out appendString:@"SKIP optional half-contrast fixture\n"];
     // Check both sides of the high-ISO threshold, including the bypass
     // and colour-only paths. Cached and direct frames must match exactly.
     bool match=true;

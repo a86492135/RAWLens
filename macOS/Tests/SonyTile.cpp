@@ -116,11 +116,43 @@ void checkPairs(const Bytes &tile) {
             const Word first=scalar.residual(t.lookup);
             const Word second=scalar.residual(t.lookup);
             Word a=0,b=0;
-            pair.pair(t,a,b);
+            pair.pair(t,pair.prefix(t),a,b);
             assert(a==first && b==second);
             assert(pair.head==scalar.head && pair.have==scalar.have);
         }
     }
+}
+
+// A prefetched prefix must be complete even after a long second pair,
+// an unaligned row transition or a sliding-window refill. Reconstruct a
+// reference cursor by filling before every single symbol.
+void checkLookahead(const Bytes &tile) {
+    using namespace rlsony::detail;
+    Pixels out(512*stride,65535);
+    Input in;
+    assert(in.begin(tile.data(),tile.size(),out.data(),stride));
+    Table t{};
+    assert(t.prepare(in.dht));
+    Row row;
+    for(unsigned y=0;y<512;y+=2) {
+        assert(in.ready());
+        row.start(in,stride,y);
+        if(!y) row.s.fill();
+        Stream scalar=row.s;
+        for(unsigned x=0;x<512;x+=2) {
+            row.quad(t,x);
+            for(unsigned i=0;i<4;i++) {
+                scalar.fill();
+                scalar.residual(t.lookup);
+            }
+            scalar.fill();
+            assert(row.s.have>=Table::jumpBits && row.s.have<=63);
+            assert((scalar.next-row.s.next)*8==int(scalar.have)-int(row.s.have));
+            assert((row.s.head>>(64-Table::jumpBits))==(scalar.head>>(64-Table::jumpBits)));
+        }
+        row.end(in);
+    }
+    assert(in.done());
 }
 }
 
@@ -151,6 +183,7 @@ int main() {
     assert(decode(reversed) && src==dst);
     auto variable=encode(src,false,true);
     checkPairs(data); checkPairs(reversed); checkPairs(variable);
+    checkLookahead(variable); checkLookahead(extremeTile);
     std::fill(dst.begin(),dst.end(),65535);
     assert(decode(variable) && src==dst);
     // Paired workers must keep the two reservoirs, row predictors and

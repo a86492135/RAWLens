@@ -3,8 +3,49 @@
 #include "../CanonPlane.cpp"
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
+
+// The first eight bits of the mixed row lie in the old chunk. The next
+// five are fetched on demand. Keep the descriptor valid after unlink so
+// a short final read can also be simulated without touching a real photo.
+static void stagedInput(){
+    constexpr size_t chunk=1u<<20,offset=23;
+    const char* dir=std::getenv("TMPDIR");
+    std::string name=std::string(dir?dir:"/tmp")+"/banyan-crx-XXXXXX";
+    int fd=mkstemp(name.data());
+    assert(fd>=0);
+    const uint8_t mixed[]={0x17,0x78};
+    auto written=pwrite(fd,mixed,2,offset+chunk-1);
+    File file(name.c_str());
+    auto removed=unlink(name.c_str());
+    assert(removed==0 && written==2);
+    Bytes bytes(chunk+1+8,0);
+    auto decode=[&](bool cancel){
+        std::fill(bytes.begin(),bytes.begin()+chunk+1,0xff);
+        BandInput input{file,bytes.data(),offset,chunk+1};
+        assert(input.prepare(0,4)==(chunk-8)*8);
+        assert(input.loaded==chunk && bytes[chunk]==0xff);
+        Reader cursor{bytes.data(),8*(chunk+1)};
+        cursor.input=&input;
+        cursor.pos=8*(chunk-1);
+        uint16_t pixels[32]{};
+        std::atomic<int> stop{cancel?1:0};
+        try{cursor.fill(pixels+1,4,2,&stop);}
+        catch(...){assert(input.loaded==chunk && !pixels[1]);return false;}
+        assert(input.loaded==chunk+1 && cursor.pos==8*(chunk-1)+13);
+        for(unsigned i=0;i<32;++i)
+            assert(pixels[i]==(i%16<8 && i%2 ? (i==1 ? 8193:8192):0));
+        return true;
+    };
+    assert(decode(false) && !decode(true));
+    assert(ftruncate(fd,offset+chunk)==0);
+    assert(!decode(false));
+    close(fd);
+    puts("PASS CRX chunk crossing, cancelled refill and short final read");
+}
 
 int main(){
+    stagedInput();
     // Flat two-column groups produce an exact zero residual run.
     // Only the two bits '11' are needed to reach the end of each line.
     uint8_t stream[16]={0xff,0xff};

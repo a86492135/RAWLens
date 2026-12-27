@@ -64,13 +64,13 @@ def header(iso):
     return out + b'\0' * 4 + extra + exif
 
 
-def scene(x, y, channel):
+def scene(x, y, channel, amplitude):
     if y >= 512:
         # Three fine spatial frequencies and a low-frequency reference,
         # each projected along horizontal, vertical and both diagonal axes.
         row, col = (y - 512) // 128, x // 384
         k = ((6, 18, 24, 33) if row < 2 else (4, 13, 17, 23))[col]
-        return 2450 + 510 * sin(2 * pi * k * (x, y, x + y, x - y)[row] / 96)
+        return 2450 + amplitude * sin(2 * pi * k * (x, y, x + y, x - y)[row] / 96)
     if x < 512:
         return 490 if x < 256 else 3250
     if x < 1024:
@@ -83,15 +83,17 @@ def scene(x, y, channel):
     return 8700 + ((x - 1024) // 32) * 750
 
 
-def write(path, iso):
-    rng = Random(3371 + iso)
+def write(path, iso, weak=False):
+    # Independent noise and half the modulation for the low-contrast test.
+    rng = Random((6737 if weak else 3371) + iso)
+    amplitude = 255 if weak else 510
     with path.open('xb') as f:
         f.write(header(iso))
         for y in range(H):
             row = array('H')
             for x in range(W):
                 c = (x & 1) + (y & 1)
-                signal = scene(x, y, c) * AS_SHOT[c]
+                signal = scene(x, y, c, amplitude) * AS_SHOT[c]
                 if iso > 100:
                     # Synthetic read + signal-dependent noise in sensor units.
                     signal += rng.gauss(0, sqrt((iso / 100) * (2 + signal * .072)))
@@ -106,15 +108,15 @@ if __name__ == '__main__':
     if Path('/Volumes') in (output,) + tuple(output.parents):
         raise SystemExit('Use a fresh directory on the Mac, outside /Volumes.')
     output.mkdir(parents=True, exist_ok=True)
-    for speed in (100, 3200, 12800):
-        target = output / f'RLQuality-{speed}.dng'
+    for speed, weak in ((100, False), (3200, False), (12800, False), (12800, True)):
+        target = output / f'RLQuality-{"Weak-" if weak else ""}{speed}.dng'
         if target.exists():
             import tempfile
             import filecmp
             with tempfile.TemporaryDirectory(dir=output) as scratch:
                 candidate = Path(scratch) / target.name
-                write(candidate, speed)
+                write(candidate, speed, weak)
                 if not filecmp.cmp(candidate, target, shallow=False):
                     raise SystemExit(f'Existing data differs from fixture: {target}')
         else:
-            write(target, speed)
+            write(target, speed, weak)

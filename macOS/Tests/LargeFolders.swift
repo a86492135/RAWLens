@@ -3,6 +3,36 @@ import AppKit
 import ImageIO
 
 @main enum LargeFolders {
+    static func checkBurst() {
+        var window = BurstWindow()
+        func plan(_ now:Double, _ budget:Int=2)->[Int] {
+            window.offsets(budget:budget,now:now)
+        }
+        window.move(step:1,interval:1)
+        precondition(plan(0)==[1,-1])
+        window.move(step:1,interval:0.09)
+        precondition(plan(0)==[1,2] && plan(0,1)==[1] && plan(0,0).isEmpty)
+        window.move(step:-1,interval:0.05)
+        precondition(plan(0)==[1,-1])
+        window.move(step:-1,interval:0.07)
+        precondition(plan(0)==[1,2])
+        window.move(step:-1,interval:1)
+        precondition(!window.following)
+        window.move(step:21,interval:0.03)
+        window.move(step:1,interval:0.03)
+        precondition(!window.following)
+        window.decoded(ms:120,now:1)
+        precondition(!plan(1).isEmpty)
+        window.decoded(ms:80,now:1.1)
+        window.decoded(ms:110,now:1.25)
+        precondition(!plan(1.25).isEmpty)
+        window.decoded(ms:140,now:1.5)
+        precondition(plan(2).isEmpty && plan(2.25)==[1,-1])
+        window.decoded(ms:280,now:3)
+        precondition(plan(3).isEmpty && !plan(4).isEmpty)
+        print("PASS directional burst, reversal, seek, cache budget, stall and recovery")
+    }
+
     static func wait(_ line:UInt = #line, _ ready:()->Bool) {
         let end=Date().addingTimeInterval(20)
         while !ready(),Date()<end {RunLoop.main.run(until:Date().addingTimeInterval(0.005))}
@@ -63,6 +93,7 @@ import ImageIO
     }
 
     static func main() throws {
+        checkBurst()
         let fm=FileManager.default
         let root=fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString,isDirectory:true)
         let large=root.appendingPathComponent("large",isDirectory:true)
