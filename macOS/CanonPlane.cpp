@@ -103,6 +103,33 @@ struct Header {
         return size>0;
     }
 };
+// Start decoding after one chunk. Ask the filesystem to warm just the
+// next chunk while the CPU consumes this one. Do not read ahead past the
+// validated component, or force a full band read when scrubbing.
+// Each row needs at most 80 bits per column: 63 for the longest escape,
+// plus at most 17 for run control (one flag per repeated pixel, a stop
+// bit and up to 15 low bits). Also reserve the 8-byte cursor lookahead.
+struct BandInput {
+    const File& file;
+    u8* data;
+    uint64_t offset;
+    size_t bytes,loaded=0;
+    size_t prepare(size_t pos,unsigned width){
+        if(loaded<bytes && (pos>>3)+10*width+8>loaded){
+            constexpr size_t chunk=1u<<20; // width <= 6000
+            size_t amount=std::min(bytes-loaded,chunk);
+            if(!file.read(offset+loaded,data+loaded,amount))throw false;
+            loaded+=amount;
+            if(loaded<bytes){
+                // Best effort. File::read always checks the real byte count.
+                radvisory next{off_t(offset+loaded),int(std::min(bytes-loaded,chunk))};
+                (void)fcntl(file.fd,F_RDADVISE,&next);
+            }
+        }
+        // Partial bands have no padding. Fence off their last eight bytes.
+        return (loaded==bytes ? bytes : loaded-8)*8;
+    }
+};
 // MSB-first cursor. Eight padding bytes are locally owned; not a single
 // padding bit may finish a symbol. Each component has an independent cursor.
 struct Reader{
@@ -139,6 +166,7 @@ struct Reader{
     // by k <= 15 low bits always fits. Refresh for runs and escapes.
     uint64_t previous=0;
     size_t first=0;
+    BandInput *input=nullptr;
     unsigned residual(){
         const size_t shift=pos-first;
         uint64_t bits=previous<<(shift&63u);
@@ -164,11 +192,12 @@ struct Reader{
         return ((zeros-1u)<<k)+unsigned((bits<<zeros)>>(63-k));
     }
     void adapt(unsigned error){
-        // Compare in the error domain to remove a dependent variable shift.
+        // Compute both candidates independently, then select at 3*step.
         // The down-step condition is false at k=0. Clamp the result once.
         unsigned step=1u<<k;
-        unsigned down=k-(error<(step>>1));
-        k=down+(error>=3*step)+(error>=6*step);
+        unsigned lo=k+(error>=(step>>1))-1;
+        unsigned hi=k+1+(error>=6*step);
+        k=(error>=3*step)?hi:lo;
         if(__builtin_expect(k>15,0))k=15;
     }
     void fill(uint16_t *out,unsigned w,unsigned h,const std::atomic<int>*cancel,
@@ -182,6 +211,7 @@ struct Reader{
         for(unsigned y=0;y<h;y++){
             if(cancel && cancel->load(std::memory_order_relaxed))throw false;
             if(failed && failed->load(std::memory_order_relaxed))throw false;
+            if(input)limit=input->prepare(pos,w);
             int west=north[0];
             unsigned x=0;
             while(x<w){
@@ -210,7 +240,7 @@ struct Reader{
             if(y+1<h)out+=pitch;
             std::swap(north,here);
         }
-        if(limit-pos>64)throw false;
+        if((input && input->loaded!=input->bytes) || limit-pos>64)throw false;
     }
 };
 bool profile(const File&file,const Header&hdr,NativePlane&f){
@@ -386,18 +416,13 @@ bool canonPlane(const char*path,NativePlane&out,const std::atomic<int>*cancel)tr
     auto work=[&](unsigned i)noexcept{
         try{
             auto a=bands[i];
-            // The component is completely overwritten by pread. Only the
+            // Each chunk is overwritten by pread before use. Only the
             // lookahead bytes must be cleared before an unaligned word read.
             auto data=decodeBuffers::Encoded::take(a.n+8);
             memset(data.get()+a.n,0,8);
-            // Bound work after a scrub or a failure in another component.
-            constexpr size_t chunk=1u<<20;
-            for(size_t j=0;j<a.n;j+=chunk){
-                if(failed.load(std::memory_order_relaxed) ||
-                   (cancel && cancel->load(std::memory_order_relaxed)))throw false;
-                if(!file.read(a.start+j,data.get()+j,std::min(a.n-j,chunk)))throw false;
-            }
+            BandInput input{file,data.get(),a.start,a.n};
             Reader r{data.get(),8*a.n};
+            r.input=&input;
             const unsigned origin=(i/4)*tileWidth+((i>>1)&1)*f.rawWidth+(i&1);
             r.fill(f.pixels.get()+origin,tileWidth/2,f.rawHeight/2,cancel,&failed,2*f.rawWidth);
         }catch(...){failed.store(true);}

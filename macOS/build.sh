@@ -10,7 +10,7 @@ res="$out/Resources"
 mkdir -p "$out/MacOS" "$res" .build/Icon.iconset
 cp Info.plist "$out/"
 cp Sunrise.png "$res/"
-cp ../LICENSE Notices.txt "$res/"
+cp ../LICENSE ../THIRD_PARTY.md Notices.txt "$res/"
 cat Detail.h Develop.metal > "$res/Develop.metal"
 for i in 16 32 128 256 512;do
   for n in 1 2;do

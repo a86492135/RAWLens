@@ -348,6 +348,7 @@ final class Session:ObservableObject {
         token+=1;let id=token
         if n != index {direction=n>index ? 1 : -1}
         let target=max(0,min(list.count-1,n))
+        let step=target-index
         guard !grid,list.indices.contains(target) else {
             selection=Selection(index:target)
             pipe.stopPreviews();pipe.cancelExcept()
@@ -365,6 +366,7 @@ final class Session:ObservableObject {
         if let hit {prepareExposureIfIdle(hit)}
         let now=ProcessInfo.processInfo.systemUptime
         let interval=now-lastMove
+        pipe.burst.move(step:step,interval:interval)
         let rapid=interval<0.155
         lastMove=now
         readSelected(url)
@@ -372,7 +374,7 @@ final class Session:ObservableObject {
         // unpacking every intervening 50 MP frame while a key is held down.
         // Launch immediately at ordinary wheel or repeated key cadence.
         // During a fast scrub, collapse intermediate 50 MP requests instead.
-        if interval<0.075 {
+        if interval<0.075 && !(hit != nil && pipe.burst.following) {
             pipe.cancelExcept(url)
             let task=DispatchWorkItem { [weak self] in
                 guard let self,self.token==id,!self.grid,self.url==url else{return}

@@ -314,7 +314,8 @@ float3 guideWeights(float x){
     return float3(.5f*(.5f-x)*(.5f-x),.75f-x*x,.5f*(.5f+x)*(.5f+x));
 }
 float3 cleanChroma(constant Frame& f,device const half4* guide,int2 p,float3 c,float y,
-                   float variance,float amount,float support,thread float& activity,thread float& local){
+                   float variance,float amount,float support,thread float& activity,thread float& local,
+                   thread float& energyRatio){
     const float3 coeff=float3(.2627f,.6780f,.0593f);
     const float2 color=c.rb-y;
     const int2 limit=int2((f.w-1)/8,(f.h-1)/8);
@@ -341,7 +342,8 @@ float3 cleanChroma(constant Frame& f,device const half4* guide,int2 p,float3 c,f
     }
     // Relax the texture test at very high sensitivities to preserve fine lines.
     float tolerance=smoothstep(3200.f,12800.f,float(f.ns));
-    activity=smoothstep(.48f,1.24f,energy/variance+.89f*tolerance);
+    energyRatio=energy/variance;
+    activity=smoothstep(.48f,1.24f,energyRatio+.89f*tolerance);
     // Do not paint over a coloured hairline with its surroundings
     // when no guide sample has a plausible colour and luminance match.
     float coverage=smoothstep(.006f,.13f,mass);
@@ -460,11 +462,32 @@ float3 scene3(constant Frame& f,device const ushort4* plane,int2 p,device const 
         float extremum=max(nearLo,-nearHi)/sigma;
         float speck=smoothstep(.28f,1.7f,extremum)*(1.f-support)
                    *(1.f-smoothstep(4.f,9.f,extremum));
-        float activity=1.f,local=0.f;
+        // Test the part the range filter would remove. Both ends of a
+        // diameter must independently predict the sign of this detail.
+        // Unlike an axial derivative this also works at the crest of a
+        // diagonal strand. A single outlier has no such pair.
+        float strand=0.f;
+        if(f.nh && f.ns>=1600){
+            float polarity=-sign(mean);
+            float4 start=float4(axial.x,axial.z,diagonal.x,diagonal.y);
+            float4 end=float4(axial.y,axial.w,diagonal.w,diagonal.z);
+            float4 votes=min((start-mean)*polarity,(end-mean)*polarity);
+            // Require the outer ring to predict the same orientation.
+            // Each axis has two taps at radius two. For a diagonal,
+            // compare the tangent pair to the crossing pair and to
+            // the four axial taps at the same distance from the line.
+            float2 diag=start.zw+end.zw;
+            float2 cross=diag-.5f*diag.yx-.25f*(outer.x+outer.y);
+            float4 witness=float4(outer-outer.yx,cross)*(.37f*polarity);
+            votes=min(votes,witness);
+            float2 best=max(votes.xy,votes.zw);
+            strand=max(0.f,max(best.x,best.y));
+        }
+        float activity=1.f,local=0.f,energyRatio=0.f;
         if(f.chromaISO)c+=float3(chroma.x,-dot(chroma,coeff.rb)/coeff.g,chroma.y)*((.997f-.065f*texture+.003f*shadow)/cw);
         if(f.ns>=320 || f.chromaISO){
             float strength=f.chromaISO ? (.994f+.004f*highISO+.002f*shadow)*(1.f-.039f*support) : 0.f;
-            c=cleanChroma(f,guide,p,c,y,variance,strength,support,activity,local);
+            c=cleanChroma(f,guide,p,c,y,variance,strength,support,activity,local,energyRatio);
         }
         // Look beyond a 3 x 3 peak before sharpening. A weak neighbourhood
         // surrounded by similarly weak patches is usually sensor grain.
@@ -488,6 +511,22 @@ float3 scene3(constant Frame& f,device const ushort4* plane,int2 p,device const 
             float blend=min(1.f,(.19f+.55f*highISO)*unstructured+.57f*speck);
             correction=mix(correction,robustMean,blend);
             correction=mix(correction,mean,.47f*floorRisk*(1.f-.93f*support));
+            if(f.ns>=1600){
+                // Shrink the denoising correction rather than adding an
+                // unsharp mask. Never cross the original sample, and leave
+                // isolated sites, deep blacks and hard edges alone.
+                float gain=smoothstep(1400.f,4300.f,float(f.ns))*(1.f-floorRisk);
+                float trusted=smoothstep(.035f,.40f,strand/sigma);
+                float reliable=trusted*(1.f-speck)*(1.f-smoothstep(1.1f,3.f,relativeSpread));
+                float recovered=min(.92f*strand,abs(correction));
+                correction-=sign(correction)*recovered*(.77f*gain*reliable);
+                // Only share the guide's broader estimate where the
+                // surrounding tiles are quiet and agree with the local
+                // filter. Limit that change to a fraction of a noise sigma.
+                float quiet=(1.f-smoothstep(.07f,.97f,energyRatio))*(1.f-trusted)*(1.f-support);
+                float shift=clamp(-local-correction,-.7f*sigma,.7f*sigma);
+                correction+=.245f*gain*quiet*shift;
+            }
         }
         if(sharp){
             // Two spatial scales, a noise gate and a bounded overshoot.
@@ -727,7 +766,7 @@ inline int3 repairShadow(device const uchar4* pixels,int j,int stride,int3 c,uin
         float3 chroma=(mean-meanY)-(value-y);
         float agree=1.f-smoothstep(256.f,2048.f,dot(chroma,chroma));
         float coherence=1.f-smoothstep(20.f,72.f,hi-lo);
-        float strength=coherence*agree*smoothstep(1200.f,6400.f,float(iso));
+        float strength=coherence*agree*smoothstep(1200.f,5450.f,float(iso));
         value+=chroma*(.96f*strength);
     }
     // Catch the bright counterpart of a one- or two-pixel impulse.
@@ -748,6 +787,14 @@ inline int3 repairShadow(device const uchar4* pixels,int j,int stride,int3 c,uin
         float factor=(1.f-smoothstep(12.f,36.f,hi-lo))*(1.f-smoothstep(40.f,140.f,length(dc)));
         value+=dc*(.56f*factor*smoothstep(2600.f,9600.f,float(iso)));
     }
+    // A dark, quiet patch can show small fluctuations even after
+    // the linear noise estimate has settled. Reuse the display ring
+    // only where both it and the centre agree. Ease back before
+    // midtones, highlights, hard edges and isolated point lights.
+    float quietShadow=flat*minor*(1.f-smoothstep(22.f,49.f,max(meanY,y)));
+    float damping=.135f*quietShadow*smoothstep(1800.f,4600.f,float(iso));
+    float3 lowPass=color ? mean-value : float3(meanY-y);
+    value+=damping*lowPass;
     float3 repaired=mix(value+tweak,target,weight);
     // Preserve the colour of the ring on outliers in saturated regions.
     repaired=mix(repaired,mean,.74f*certainty*smoothstep(6.f,25.f,difference));
@@ -761,6 +808,10 @@ inline int3 repairShadow(device const uchar4* pixels,int j,int stride,int3 c,uin
     float reliable=smoothstep(14.f,42.f,physical)*(1.f-smoothstep(118.f,218.f,span));
     float enhance=interior*reliable*(float(sharp)*.0041f)*smoothstep(2400.f,10000.f,float(iso));
     repaired+=clamp(y-meanY,-15.f,15.f)*enhance;
+    // Avoid false one-code colour changes from rounding channels
+    // independently in smooth shadows. Phase-align their common offset
+    // to green without changing the unquantized colour differences.
+    if(color)repaired+=(round(repaired.g)-repaired.g)*(5.f*damping);
     // Replacing the lowest site of a pair can raise the floor above
     // the ring mean. Bound channels before histogram indexing.
     return int3(clamp(round(repaired),0.f,255.f));

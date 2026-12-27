@@ -140,10 +140,12 @@ struct Stream {
         next += (63-have)/8;
         have |= 56;
     }
-    void pair(const Table &t, Word &a, Word &b) noexcept {
+    Word prefix(const Table &t) const noexcept {
+        return t.jump[head>>(64-Table::jumpBits)];
+    }
+    void pair(const Table &t, Word both, Word &a, Word &b) noexcept {
         // One lookup resolves both lengths and the first signed residual.
         // A partially covered second code falls back without advancing.
-        const Word both=t.jump[head>>(64-Table::jumpBits)];
         if (__builtin_expect(!both,0)) {
             a+=residual(t.lookup);
             b+=residual(t.lookup);
@@ -241,20 +243,28 @@ struct Row {
         top=in.dst+y*pitch;bottom=top+pitch;
     }
     __attribute__((always_inline)) void quad(const Table& table,unsigned x) noexcept {
+        // Keep one complete prefix across quads, including row and
+        // sliding-window boundaries. The next Huffman lookup can issue
+        // in parallel with the refill instead of waiting for its load,
+        // byte reversal, shift and merge. No additional input is copied.
+        const Word first=s.prefix(table);
         s.fill();
         // A refill always covers the first pair (at most 48 bits).
         // A speculative second pair reads no source bytes. If the bit
         // count wraps, refill and replay only that second pair.
         Word da=0,db=0,dc=0,dd=0;
-        s.pair(table,da,db);
+        s.pair(table,first,da,db);
         a+=da+(db<<16);
         const auto saved=s;
-        s.pair(table,dc,dd);
-        if (__builtin_expect(s.have>63,0)) {
+        s.pair(table,s.prefix(table),dc,dd);
+        // A wrapped count or fewer than jumpBits left is a single
+        // cold branch. Replay from a full reservoir in either case.
+        if (__builtin_expect(s.have-Table::jumpBits>63,0)) {
             s=saved;
             s.fill();
             c+=s.residual(table.lookup);
             c+=s.residual(table.lookup)<<16;
+            if (s.have<Table::jumpBits) s.fill();
         } else {
             c+=dc+(dd<<16);
         }
@@ -295,6 +305,7 @@ inline bool decodeLanes(const Byte *const *data, const std::size_t *size,
         for(unsigned k=0;k<N;k++){
             if(!in[k].ready())return false;
             rows[k].start(in[k],pitch,y);
+            if (!y) rows[k].s.fill(); // prime the first prefix once per tile
         }
         for(unsigned x=0;x<512;x+=2){
             #pragma unroll
