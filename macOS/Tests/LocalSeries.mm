@@ -12,7 +12,7 @@ static NSString *field(RLFrame *f, NSString *key){
     return nil;
 }
 static bool valid(RLFrame *f){
-    if(!f.image || f.bins.length!=4096 || ![f.engine isEqualToString:@"Metal · RawLens 3"])return false;
+    if(!f.image || f.bins.length!=4096 || ![f.engine isEqualToString:RLAlderMetalLabel])return false;
     size_t pixels=CGImageGetWidth(f.image)*CGImageGetHeight(f.image);
     auto bins=static_cast<const uint32_t*>(f.bins.bytes);
     for(int c=0;c<4;c++){
