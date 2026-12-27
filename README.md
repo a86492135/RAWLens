@@ -11,6 +11,24 @@
   <a href="macOS/README.md">构建与版本记录</a>
 </p>
 
+<p align="center">
+  <a href="docs/RawLens-Home.jpg"><img src="docs/RawLens-Home.jpg" width="100%" alt="RawLens 3.8.0 的 macOS 首页，日照金山背景、打开照片按钮、存储设备与最近打开的文件夹"></a>
+</p>
+<p align="center"><sub>RawLens 3.8.0 首页 · 从存储卡打开照片，或将整个文件夹拖入窗口。磁盘和最近打开的目录为演示数据。</sub></p>
+
+## 从连拍里挑出一张
+
+<p align="center">
+  <a href="docs/RawLens-Moment.jpg"><img src="docs/RawLens-Moment.jpg" width="49%" alt="连拍选片宣传图，一架战斗机掠过暮色中的凝结云"></a>
+  <a href="docs/RawLens-Detail.jpg"><img src="docs/RawLens-Detail.jpg" width="49%" alt="细节检查宣传图，雪地赤狐眼睛与毛发的近景"></a>
+</p>
+
+**先看动作。** 在网格中找到连拍的第一张，按 <kbd>⌘</kbd> + <kbd>2</kbd> 切到单张，用方向键逐帧比较姿态。
+
+**再看焦点。** 按 <kbd>Z</kbd> 放大到 100%，检查座舱边缘或眼睛上的细节。按 <kbd>Q</kbd> 保留，回到网格后用「一键拷卡」复制当前目录所有已保留的原片。
+
+<sub>航展与赤狐为 AI 生成的宣传图。实际显影测试使用相机原片，数据和测试条件见下文。</sub>
+
 ## 3.8.0 更新
 
 | 环节 | 变化 |
