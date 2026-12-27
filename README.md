@@ -1,11 +1,11 @@
 <p align="center">
   <img src="docs/RawLens.png" width="86" alt="RawLens 蓝绿色光圈图标">
 </p>
-<h1 align="center">RawLens 3.8.0 for macOS</h1>
+<h1 align="center">RawLens 3.9.0 for macOS</h1>
 <p align="center"><strong>从一整张卡的连拍里，挑出合焦的那一张。</strong></p>
-<p align="center">构建 28　·　Apple Silicon　·　macOS 13 及以上　·　Jingtian.W</p>
+<p align="center">构建 29　·　Apple Silicon　·　macOS 13 及以上　·　Jingtian.W</p>
 <p align="center">
-  <a href="https://github.com/a86492135/RawLens-MacOS/releases/tag/v3.8.0"><strong>下载 3.8.0 与查看发布说明</strong></a>　·
+  <a href="https://github.com/a86492135/RawLens-MacOS/releases/tag/v3.9.0"><strong>下载 3.9.0 与查看发布说明</strong></a>　·
   <a href="macOS/使用说明.txt">使用说明</a>　·
   <a href="macOS/Tests/CameraCoverage.md">相机与样片</a>　·
   <a href="macOS/README.md">构建与版本记录</a>
@@ -28,6 +28,27 @@
 **再看焦点。** 按 <kbd>Z</kbd> 放大到 100%，检查座舱边缘或眼睛上的细节。按 <kbd>Q</kbd> 保留，回到网格后用「一键拷卡」复制当前目录所有已保留的原片。
 
 <sub>航展与赤狐为 AI 生成的宣传图。实际显影测试使用相机原片，数据和测试条件见下文。</sub>
+
+## 3.9.0 更新
+
+- **Banyan·榕 1.7.0** 分块读取佳能无损 CRX，每个分量读到首个 1 MiB 就能开始解码。索尼 α1 II 无损 ARW 提前读取下一组 Huffman 前缀。两条路径的原始 Bayer 像素均与上版逐字节一致。
+- **Alder·赤杨 1.7.0** 在高感降噪时保护连续细线，抑制平坦暗部的彩噪。ISO 12800 合成靶上，弱纹理信号提高 28.6%，残差也增加 7.2%。实拍效果随场景变化。
+- **连续选片** 开启相邻照片预取后，同向连翻时最多提前准备两张。遇到慢帧会短暂停止额外的全尺寸预取，保留下一张的轻量预览。
+
+### 完整显影实测
+
+Apple M1 Max，本机磁盘，3.8.0 与 3.9.0 发布前版本轮流显影同一批原片。每版 640 帧，计时包括全尺寸图、适屏图和直方图。下表单位为毫秒。
+
+| 样片 | 中位耗时（3.8 → 3.9） | P95（3.8 → 3.9） | 3.9 超过 100 ms 的帧数 |
+| --- | ---: | ---: | ---: |
+| 佳能 EOS R5 C 无损 CR3 | 85.83 → 85.06 | 107.84 → 105.85 | 14 / 192 |
+| 索尼 α1 II 无损 ARW | 49.21 → 49.07 | 57.29 → 57.33 | 0 / 320 |
+| 尼康 Z8、Z9 DX HE* | 22.93 → 23.19 | 31.90 → 32.54 | 1 / 128 |
+
+**完整显影仍未稳定低于 100 ms。** 另一次连续整批测试中，佳能有 135 / 384 帧超过 100 ms，索尼有 8 / 640 帧超过该值。佳能解包的两轮 P99 变化方向不同，索尼持续负载下的完整显影也没有稳定提速。[查看完整测试条件、分轮结果及高感画质对照](macOS/Tests/MacPerformance.md)
+
+<details>
+<summary>3.8.0 更新和历史实测</summary>
 
 ## 3.8.0 更新
 
@@ -54,6 +75,8 @@ Apple M1 Max，同一批 11 张原片，三种模式，每轮每版 896 帧，�
 R5 C 和索尼连拍的中位耗时仍高于 3.5.0 存档。两轮中，3.7.0 超过 100 ms 的帧数为 8、31，3.8.0 为 12、18。第二轮新版最慢一帧 386.57 ms，其中解包约 355 ms。测试负载不完全相同，仍会出现慢帧。[复测方法](macOS/Tests/Series.md)
 
 Nikon Z8 ISO 12800 样片的暗部色差残差从 3.7.0 的 3.56 降至 3.24，边缘梯度从 29.75 升至 30.18，Adobe Camera Raw 18.7 参考值为 30.72。暗部亮度残差略升，个别纹理仍有差异。单张样片的结果不代表全部相机与场景。
+
+</details>
 
 ## 从存储卡到选片文件夹
 

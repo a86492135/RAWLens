@@ -6,7 +6,7 @@ RawLens 自有代码采用 [GPL-3.0-only](LICENSE)。下列项目保留各自版
 
 macOS 版由 Jingtian.W 在 [RawLens 2.0.5 的源代码快照](https://github.com/9v7dvs8mp4-a11y/RawLens/tree/808e80aebc550dc6f727a3f98fef6fedc9129f22) 基础上开发，沿用原项目的显影、GPU 和测试代码。原项目作者 [9v7dvs8mp4-a11y](https://github.com/9v7dvs8mp4-a11y/RawLens) 与各贡献者保留各自版权。受 GPL-3.0-only 约束的源码可按随附许可证再分发，不提供担保。
 
-## macOS 3.8.0 的构建范围
+## macOS 3.9.0 的构建范围
 
 - 当前 macOS 应用使用 Banyan·榕读取兼容的 RAW，佳能 C-RAW 等布局可使用 macOS 的 Core Image RAW 获得全尺寸线性图像。Alder·赤杨负责后续显影和色调映射。应用不再编译或链接 LibRaw、libjpeg-turbo，也不再提供 AgX 色调映射。
 - 应用使用 macOS 提供的 Metal、Core Image、ImageIO、Quick Look 和系统 zlib。项目本身的源码与应用资源清单见 [compile.sh](macOS/compile.sh) 和 [build.sh](macOS/build.sh)，应用内说明见 [Notices.txt](macOS/Notices.txt)。

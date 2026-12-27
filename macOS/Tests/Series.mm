@@ -37,14 +37,21 @@ static bool validBins(RLFrame *frame, size_t pixels) {
 }
 
 static int run(NSString *mode, NSArray<NSString *> *files) {
-    const bool keep=[mode isEqualToString:@"keep"];
+    const bool sustained=[mode isEqualToString:@"long"];
+    const bool keep=sustained || [mode isEqualToString:@"keep"];
     const bool mixed=[mode isEqualToString:@"m"];
     if (!mixed && !keep && ![mode isEqualToString:@"seq"]) return 1;
     // Report only fixed aliases, even for --files and failed decodes.
     NSArray<NSString *> *labels=mixed
         ? @[@"Z8.NEF",@"Z8HE.NEF",@"Z9HE.NEF",@"R6.CR3",@"R5C.CR3",@"DSC07926.ARW"]
         : @[@"DSC06538.ARW",@"DSC06539.ARW",@"DSC06540.ARW",@"DSC06541.ARW",@"DSC06542.ARW"];
-    if (files.count!=labels.count) return 1;
+    if (sustained) {
+        NSMutableArray<NSString *> *aliases=[NSMutableArray array];
+        for (NSUInteger i=0;i<files.count;++i)
+            [aliases addObject:[NSString stringWithFormat:@"frame-%03lu", (unsigned long)i+1]];
+        labels=aliases;
+    }
+    if (!files.count || files.count!=labels.count) return 1;
     NSMutableArray<RLFrame *> *live=[NSMutableArray array];
     RLFrame *first=nil;
 
@@ -53,9 +60,13 @@ static int run(NSString *mode, NSArray<NSString *> *files) {
     if ([gpu hasPrefix:@"Apple "] && ![gpu containsString:@"/"] && ![gpu containsString:@"\n"])
         printf("# %s\n",gpu.UTF8String);
     puts("name\tpass\twall\topen\tunpack\tdevelop\tconvert\tgain\tengine\tdecoder\twidth\theight\tencoding");
-    for (int pass=0;pass<8;pass++) {
+    const int passes=sustained ? 33 : 8;
+    for (int pass=0;pass<passes;pass++) {
         for (NSUInteger j=0;j<files.count;j++) @autoreleasepool {
-            NSUInteger index=(pass&1) ? files.count-1-j:j;
+            // A full warm-up, then 32 uninterrupted traversals. End on
+            // frame 1 so the held buffer can be checked after the run.
+            bool reverse=sustained ? pass>0 && !(pass&1) : (pass&1);
+            NSUInteger index=reverse ? files.count-1-j:j;
             NSString *file=files[index], *label=labels[index];
             RLSettings opts={};
             opts.metal=opts.demosaic=opts.sharpen=opts.luma=opts.engine3=true;
@@ -83,8 +94,7 @@ static int run(NSString *mode, NSArray<NSString *> *files) {
                 if (!pass && !j) first=frame;
                 [live addObject:frame];
                 if (live.count>3) [live removeObjectAtIndex:0];
-                // Pass 7 is reversed. The last image is the first frame again.
-                if (pass==7 && j==files.count-1 && !samePixels(first.image,frame.image)) {
+                if (pass==passes-1 && j==files.count-1 && !samePixels(first.image,frame.image)) {
                     fputs("Retained frame differs from its final decode\n",stderr);
                     return 4;
                 }
@@ -97,7 +107,7 @@ static int run(NSString *mode, NSArray<NSString *> *files) {
 }
 
 int main(int argc,char **argv) { @autoreleasepool {
-    if (argc!=7 && argc!=8) return 1;
+    if (argc<3) return 1;
     NSString *mode=[NSString stringWithUTF8String:argv[1]];
     NSMutableArray<NSString *> *files=[NSMutableArray array];
     for (int i=2;i<argc;i++) {

@@ -1,8 +1,8 @@
-# RawLens for macOS 3.8.0
+# RawLens for macOS 3.9.0
 
-**构建 28**　·　Apple Silicon　·　macOS 13 或更新版本　·　[使用说明](使用说明.txt)　·　[第三方组件](../THIRD_PARTY.md)
+**构建 29**　·　Apple Silicon　·　macOS 13 或更新版本　·　[使用说明](使用说明.txt)　·　[第三方组件](../THIRD_PARTY.md)
 
-macOS 版由 Jingtian.W 开发，沿用 [GPL-3.0-only](../LICENSE) 许可。[下载 3.8.0](https://github.com/a86492135/RawLens-MacOS/releases/tag/v3.8.0)　·　[实测机型与样片](Tests/CameraCoverage.md)
+macOS 版由 Jingtian.W 开发，沿用 [GPL-3.0-only](../LICENSE) 许可。[下载 3.9.0](https://github.com/a86492135/RawLens-MacOS/releases/tag/v3.9.0)　·　[实测机型与样片](Tests/CameraCoverage.md)
 
 ## 从连拍里选片
 
@@ -22,13 +22,15 @@ macOS 版由 Jingtian.W 开发，沿用 [GPL-3.0-only](../LICENSE) 许可。[下
 
 两种 **⌘E** 操作均复制原文件，不写入本机评分，不附带旁车文件。RAW 和同名 JPG 分别标记。删除不会连带移动同名配对文件或 XMP。
 
-## 3.8.0 的解码与显影
+## 3.9.0 的解码与显影
 
 [引擎版本](EngineVersions.h) 从 3.2.0 的算法基线起独立编号。当前 macOS 应用不再使用 LibRaw 或 AgX，也不附带 Adobe 相机配置文件。
 
-- **Banyan·榕 1.6.0** 并行读取尼康高效率 NEF，按相机记录区分 HE 和 `HE*`。索尼无损 ARW 采用分块并发读取，佳能优化了无损 CR3 的残差解码，并新增 EOS RP 双块布局。
-- **Alder·赤杨 1.6.0** 使用 Metal 显影和映射色调，针对高感暗部调整彩噪抑制、细线保护与局部反差。兼容的佳能 C-RAW 由 macOS RAW 解码，Alder 接收全尺寸线性图像继续处理。
-- **单张浏览** 优先显示已有预览，快速翻图时合并中间帧的全尺寸请求。开启「预取相邻照片」后，程序按浏览方向、内存和温度安排预取。切换参数时保留原画面和缩放位置，等新画面就绪后替换。
+- **Banyan·榕 1.7.0** 对佳能无损 CRX 按 1 MiB 分块读取，在解码当前块时请求预读下一块。索尼 α1 II 无损 ARW 提前读取下一组 Huffman 前缀。尼康 HE 和 `HE*` 解包沿用 3.8.0。
+- **Alder·赤杨 1.7.0** 使用 Metal 显影和映射色调。高感降噪时根据相邻行列区分连续细线与孤立噪点，减少平坦暗部的彩噪。弱纹理反差增强时也可能保留更多噪声。兼容的佳能 C-RAW 仍由 macOS RAW 解码，再由 Alder 处理全尺寸线性图像。
+- **单张浏览** 开启「预取相邻照片」后，同向连翻两次且缓存允许时，程序提前准备两张。若连续出现慢帧或单帧达到 180 ms，暂停额外的全尺寸预取 0.75 秒。反向浏览或跳转时重新判断方向。
+
+[3.9.0 发布前实测与 3.8.0 对照](Tests/MacPerformance.md)包含单独解包、逐帧交替显影、持续负载和高感画质。佳能仍有极慢帧，索尼整批显影未见稳定提速，完整显影尚未稳定低于 100 ms。
 
 ### 内置解码范围
 

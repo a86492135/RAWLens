@@ -369,7 +369,38 @@ final class Photo {
     }
 }
 
+// Main-thread history. Change what gets queued, never the quality of the
+// displayed frame. Two adjacent steps establish a direction; a jump, a
+// pause or a reversal immediately returns to the normal two-sided window.
+struct BurstWindow {
+    private var previousStep = 0
+    private(set) var following = false
+    private var lastSlow = -Double.infinity
+    private var resume = -Double.infinity
+
+    mutating func move(step:Int, interval:Double) {
+        let adjacent = step == 1 || step == -1
+        following = adjacent && previousStep == step && interval < 0.30
+        previousStep = adjacent ? step : 0
+    }
+
+    mutating func decoded(ms:Double, now:Double) {
+        guard ms > 100 else { lastSlow = -.infinity; return }
+        // Ignore one modest miss, especially on first open. Keep camera
+        // previews moving if the decoder is repeatedly behind or stalls.
+        if ms >= 180 || now-lastSlow < 1 { resume = now+0.75 }
+        lastSlow = now
+    }
+
+    func limited(at now:Double)->Bool { now < resume }
+    func offsets(budget:Int, now:Double)->[Int] {
+        guard budget > 0, !limited(at:now) else {return []}
+        return Array((following ? [1,2] : [1,-1]).prefix(budget))
+    }
+}
+
 final class Pipeline {
+    var burst = BurstWindow()
     let full = OperationQueue(), preview = OperationQueue(), thumbs = OperationQueue()
     let gridImages=NSCache<NSURL,CGImage>()
     let cache = NSCache<NSURL,Photo>(), small = NSCache<NSURL,NSImage>()
@@ -448,7 +479,8 @@ final class Pipeline {
         deliver=needsImage ? show:nil
         var targets=needsImage ? [current]:[]
         if enabled && !constrained && hardware.thermalState.rawValue<ProcessInfo.ThermalState.serious.rawValue {
-            let order=rapid ? [1,2,3,-1,4,5,-2]:[1,-1,2,3]
+            let order=burst.limited(at:hardware.systemUptime) ? [1] :
+                (rapid ? [1,2,3,-1,4,5,-2]:[1,-1,2,3])
             for distance in order.prefix(wide ? order.count:3) {
                 let offset=index+distance*direction
                 if list.indices.contains(offset) {targets.append(list[offset])}
@@ -519,7 +551,8 @@ final class Pipeline {
         // The cheaper preview window covers fast motion and reverse navigation.
         let cost=frameCost>0 ? frameCost:600_000_000
         let available=max(0,cache.totalCostLimit/cost-1)
-        return Array([1,-1,2].prefix(min(available,wide && frameCost>0 ? 2:1)))
+        return burst.offsets(budget:min(available,wide && frameCost>0 ? 2:1),
+                             now:hardware.systemUptime)
     }
     init(){
         tune()
@@ -552,6 +585,7 @@ final class Pipeline {
     }
     func clear(resetThumbs:Bool=true,retainForExposure:Bool=false) {
         version+=1
+        burst = BurstWindow()
         pending.values.forEach{$0.cancel()}
         full.cancelAllOperations();stopPreviews()
         if resetThumbs {gridImages.removeAllObjects();renditions.removeAllObjects();thumbs.cancelAllOperations();thumbnails.removeAll();small.removeAllObjects()}
@@ -615,7 +649,12 @@ final class Pipeline {
                 DispatchQueue.main.async {
                     guard let self,self.version==id,let op,!op.isCancelled,self.pending[url]?.op===op else{return}
                     self.pending[url]=nil
-                    if result.image != nil && !result.previewOnly {self.cache.setObject(result,forKey:url as NSURL,cost:result.cost)}
+                    if result.image != nil && !result.previewOnly {
+                        if url.isRAW && result !== prior {
+                            self.burst.decoded(ms:result.ms,now:self.hardware.systemUptime)
+                        }
+                        self.cache.setObject(result,forKey:url as NSURL,cost:result.cost)
+                    }
                     done(url,result)
                 }
             }
