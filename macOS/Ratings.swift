@@ -310,7 +310,7 @@ enum RatingExport {
 // A bounded, process-local index for reopening a folder. Never memoize local
 // overrides or a sidecar: editing an XMP must be visible on the next open.
 final class CameraMetadataCache {
-    private struct Stamp:Equatable {
+    struct Stamp:Equatable {
         let device:dev_t,inode:ino_t,bytes:off_t
         let modified:Int,nanos:Int,changed:Int,changeNanos:Int
         init?(_ url:URL) {

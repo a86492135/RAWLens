@@ -1,39 +1,27 @@
-// Read-only latency check. Measure unpack() separately, with no JPEG or
-// display work and no application prefetch. Pass one or more RAW files.
-#include "../ParallelRaw.h"
+// RawLens for macOS • GPL-3.0-only
+#include "NativeCheck.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
-#include <memory>
-#include <vector>
 
-int main(int argc, char **argv) {
-    if (argc<2) return 2;
+int main(int argc,char **argv){
+    if(argc<2)return 2;
     using Clock=std::chrono::steady_clock;
-    std::vector<double> times;
-    for (int i=1;i<argc;++i) {
-        auto raw=std::make_unique<ParallelRaw>();
-        const auto start=Clock::now();
-        int error=raw->open_file(argv[i]);
-        const auto opened=Clock::now();
-        if (!error) error=raw->unpack();
-        const auto finish=Clock::now();
-        if (error) {
-            std::fprintf(stderr,"#%d: %s\n",i,libraw_strerror(error));
-            continue;
+    for(int i=1;i<argc;i++){
+        std::array<double,21> elapsed;
+        unsigned slow=0;
+        for(int j=-1;j<int(elapsed.size());j++){
+            NativePlane p;
+            auto start=Clock::now();
+            if(!decodePlane(argv[i],p)){fprintf(stderr,"Native decode failed: %s\n",argv[i]);return 1;}
+            double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            if(j<0)continue;
+            elapsed[j]=ms;
+            slow+=ms>100;
         }
-        using Millis=std::chrono::duration<double,std::milli>;
-        const double ms=Millis(finish-opened).count();
-        times.push_back(ms);
-        std::printf("#%d %s  open %.2f ms  unpack %.2f ms\n",i,
-                    banyan::name(raw->decoder()),Millis(opened-start).count(),ms);
+        std::sort(elapsed.begin(),elapsed.end());
+        printf("%s  native open + unpack, 21 runs  p50 %.2f ms  p95 %.2f ms  max %.2f ms  >100 ms %u\n",
+               argv[i],elapsed[10],elapsed[19],elapsed.back(),slow);
     }
-    if (times.empty()) return 1;
-    std::sort(times.begin(),times.end());
-    const size_t n=times.size();
-    const double median=(times[(n-1)/2]+times[n/2])/2;
-    const auto fast=std::lower_bound(times.begin(),times.end(),100.0)-times.begin();
-    std::printf("unpacked %zu/%d  median %.2f ms  p95 %.2f ms  p99 %.2f ms  max %.2f ms  <100 ms %td/%zu\n",
-                n,argc-1,median,times[(n*95-1)/100],times[(n*99-1)/100],times.back(),fast,n);
-    return n==size_t(argc-1) ? 0:1;
 }

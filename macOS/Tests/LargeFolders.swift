@@ -198,8 +198,11 @@ import ImageIO
         let memo=CameraMetadataCache(),copy=root.appendingPathComponent("memo.jpg")
         try fm.copyItem(at:sample,to:copy)
         precondition(memo.read(copy,sidecar:nil).stars==4)
+        let priorImage=Photo(copy,Options())
+        precondition(priorImage.stillCurrent(for:copy,options:Options()))
         try Data(contentsOf:seed).write(to:copy,options:.atomic)
         precondition(memo.read(copy,sidecar:nil).stars==0)
+        precondition(!priorImage.stillCurrent(for:copy,options:Options()))
         print("PASS metadata invalidation when replacing a file at the same path")
     }
 }

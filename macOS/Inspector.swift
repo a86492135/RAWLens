@@ -114,26 +114,18 @@ struct Inspector:View {
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
                 Spacer()
                 let adjustment=f.frame?.adjustmentMs ?? 0
-                Text(adjustment>0 ? String(format:"调曝光 %.0f ms",adjustment) : String(format:"总计 %.0f ms",f.ms))
+                Text(adjustment>0 ? String(format:"重绘 %.0f ms",adjustment) : String(format:"总计 %.0f ms",f.ms))
                     .font(.system(size:12)).monospacedDigit().fixedSize()
             }.padding(.vertical,14)
-            if s.raw && !f.previewOnly && !f.systemRaw {
+            if s.raw && !f.previewOnly {
                 Divider()
-                Button { s.change { $0.sharpen.toggle() } } label: {
-                    HStack {
-                        Label("捕获锐化",systemImage:"triangle.lefthalf.filled")
-                        Spacer()
-                        Text(s.opts.sharpen ? "50" : "关闭").monospacedDigit()
-                        Image(systemName:s.opts.sharpen ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(s.opts.sharpen ? Color.mint : Color.secondary)
-                    }.font(.system(size:13)).padding(.vertical,12).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("切换 RAW 锐化（50 / 关闭）  S")
+                SharpenEditor(s:s)
             }
             if f.gain>0{
                 Divider()
                 Button{ s.lockGain() }label:{
                     HStack{
-                        Label("AgX 增益",systemImage:s.opts.lock==0 ? "lock.open":"lock.fill")
+                        Label("场景增益",systemImage:s.opts.lock==0 ? "lock.open":"lock.fill")
                         Spacer()
                         Text(String(format:"%.3f×",f.gain)).monospacedDigit()
                         Text(s.opts.lock==0 ? "自动":"锁定").foregroundStyle(.secondary)
@@ -158,44 +150,63 @@ struct Inspector:View {
             }.monospacedDigit().padding(.horizontal,16).panel(18)
         }
     }
+    private var ratings:some View {
+        HStack(spacing:0){
+            RatingMenu(s:s).padding(.trailing,4)
+            ForEach(1...5,id:\.self){i in
+                Button{ s.edit(i) } label:{
+                    Image(systemName:i<=s.mark.stars ? "star.fill":"star")
+                        .foregroundStyle(i<=s.mark.stars ? Color.yellow:Color.secondary)
+                        .frame(width:25,height:28).contentShape(Rectangle())
+                }.help("\(i) 星").accessibilityLabel("\(i) 星").accessibilityValue(i<=s.mark.stars ? "已选":"未选")
+            }
+        }.fixedSize()
+    }
+    private var fileTools:some View {
+        HStack(spacing:4){
+            PhotoshopButton(s:s,compact:true)
+            Button(action:s.copyKept){
+                Image(systemName:"square.and.arrow.up").frame(width:28,height:28).contentShape(Rectangle())
+            }.disabled(s.count==0).help("复制已保留的原片  ⌘E").accessibilityLabel("复制已保留的原片")
+            Button(action:s.reveal){
+                Image(systemName:"folder").frame(width:28,height:28).contentShape(Rectangle())
+            }.help("在访达中显示  ⌘R").accessibilityLabel("在访达中显示")
+        }.fixedSize()
+    }
     var body:some View{
         VStack(spacing:0){
             ScrollView {
                 VStack(alignment:.leading,spacing:12){
-                    Text(s.url?.lastPathComponent ?? "照片信息").font(.system(size:15,weight:.semibold)).lineLimit(2).textSelection(.enabled)
+                    Text(s.url?.lastPathComponent ?? "照片信息").font(.system(size:15,weight:.semibold)).lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(s.url?.lastPathComponent ?? "")
                     if let f=s.current,let image=f.image{info(f,image)}
                     else if s.url != nil && s.current==nil {Text("正在读取拍摄信息…").foregroundStyle(.secondary)}
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
             }
             Divider()
             VStack(spacing:10){
-                HStack(spacing:4){
-                    RatingMenu(s:s)
-                    ForEach(1...5,id:\.self){i in
-                        Button{ s.edit(i) } label:{
-                            Image(systemName:i<=s.mark.stars ? "star.fill":"star")
-                                .foregroundStyle(i<=s.mark.stars ? Color.yellow:Color.secondary)
-                                .frame(width:23,height:22).contentShape(Rectangle())
-                        }.buttonStyle(.plain).help("\(i) 星").accessibilityLabel("\(i) 星").accessibilityValue(i<=s.mark.stars ? "已选":"未选")
+                ViewThatFits(in:.horizontal){
+                    HStack(spacing:0){ratings;Spacer(minLength:8);fileTools}
+                    VStack(spacing:6){
+                        ratings.frame(maxWidth:.infinity,alignment:.leading)
+                        fileTools.frame(maxWidth:.infinity,alignment:.trailing)
                     }
-                    Spacer()
-                    PhotoshopButton(s:s)
-                    Button(action:s.copyKept){Image(systemName:"square.and.arrow.up")}.disabled(s.count==0).help("复制已保留的原片  ⌘E")
-                    Button(action:s.reveal){Image(systemName:"folder")}.help("在访达中显示  ⌘R")
-                }.buttonStyle(.plain)
-                Button{ s.trash(bulk:true) }label:{
-                    Text("清理未保留的 \(s.bulkType)（\(s.bulkCount) 张）…").font(.system(size:12)).foregroundStyle(.red.opacity(0.93))
-                        .frame(maxWidth:.infinity).frame(height:30).panel(16)
-                }.disabled(s.filter != .all || s.bulkCount==0 || s.scanning || s.marks.failure != nil)
-                HStack(spacing:8){
-                    Button{ s.edit() }label:{
-                        Label(s.mark.keep ? "已保留":"保留图片  "+s.opts.key.uppercased(),systemImage:s.mark.keep ? "checkmark.circle.fill":"checkmark.circle")
-                            .frame(maxWidth:.infinity).frame(height:34).background(s.mark.keep ? Color.teal:accent,in:Capsule())
-                    }
-                    Button{ s.trash(bulk:false) }label:{
-                        Text("删除图片  ⌫").frame(maxWidth:.infinity).frame(height:34).panel(17)
-                    }.foregroundStyle(.red)
-                }.font(.system(size:12,weight:.semibold))
+                }
+                Button {s.edit()} label:{
+                    Label(s.mark.keep ? "已保留":"保留图片",
+                          systemImage:s.mark.keep ? "checkmark.circle.fill":"checkmark.circle")
+                        .font(.system(size:14,weight:.semibold))
+                        .lineLimit(1).frame(maxWidth:.infinity).frame(height:40)
+                        .overlay(alignment:.trailing) {
+                            Text(s.opts.key.uppercased()).font(.system(size:11,weight:.semibold))
+                                .frame(width:21,height:20)
+                                .background(.white.opacity(0.17),in:RoundedRectangle(cornerRadius:5))
+                                .padding(.trailing,13).accessibilityHidden(true)
+                        }
+                        .foregroundStyle(.white)
+                        .background(s.mark.keep ? Color(red:0.03,green:0.45,blue:0.40):accent,in:Capsule())
+                        .contentShape(Capsule())
+                }.help((s.mark.keep ? "取消保留":"保留图片")+"  "+s.opts.key.uppercased()+" / 空格")
+                    .accessibilityValue(s.mark.keep ? "已保留":"未保留")
             }.buttonStyle(.plain).padding(16).background(.thinMaterial).disabled(s.url==nil)
         }.frame(width:342)
         .background(.ultraThinMaterial).background(GlassLight())
@@ -203,6 +214,43 @@ struct Inspector:View {
     }
 }
 
+
+// Dragging adjusts only the local readout. Commit once on release, so a
+// fast drag never queues a full-resolution decode per pointer update.
+private struct SharpenEditor:View {
+    @ObservedObject var s:Session
+    private final class Drag:ObservableObject { @Published var draft:Double? }
+    @StateObject private var drag=Drag()
+    private var amount:Double {drag.draft ?? Double(s.opts.sharpenAmount)}
+    private func apply(_ value:Double) {
+        let rounded=Int32(value.rounded())
+        if s.opts.sharpenAmount != rounded {s.change{$0.sharpenAmount=rounded}}
+    }
+    var body:some View {
+        VStack(spacing:7) {
+            HStack {
+                Label("捕获锐化",systemImage:"triangle.lefthalf.filled")
+                Spacer()
+                Text(amount==0 ? "关闭":String(Int(amount))).monospacedDigit()
+                    .foregroundStyle(amount==0 ? Color.secondary:Color.mint)
+                Toggle("启用捕获锐化",isOn:Binding(get:{s.opts.sharpen},
+                                                set:{value in s.change{$0.sharpen=value}}))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .help("开关捕获锐化  S")
+            }.font(.system(size:13))
+            Slider(value:Binding(get:{amount},set:{value in
+                if drag.draft != nil {drag.draft=value.rounded()} else {apply(value)}
+            }),in:0...120,onEditingChanged:{active in
+                if active {drag.draft=amount}
+                else if let value=drag.draft {apply(value);drag.draft=nil}
+            }).controlSize(.small).tint(.mint)
+                .accessibilityLabel("锐化强度")
+                .accessibilityValue(String(Int(amount)))
+                .help("拖动调节 0 至 120，默认 65。松开后应用。")
+        }.padding(.vertical,12)
+            .contextMenu{Button("恢复默认锐化（65）"){apply(Double(Options.defaultSharpness))}}
+    }
+}
 
 // Keep the editor in place when the visible frame and histogram change.
 private struct ExposureEditor:View {
@@ -237,6 +285,7 @@ private struct ExposureEditor:View {
     var body:some View {
         HStack(spacing:6){
             Text("预览曝光").foregroundStyle(.secondary)
+                .help("0.00 EV 使用默认显影基准。此处只显示你手动调整的曝光量。")
             Spacer(minLength:0)
             if s.adjusting {ProgressView().controlSize(.mini).frame(width:12)}
             stepButton(-1)

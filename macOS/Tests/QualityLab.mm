@@ -167,12 +167,15 @@ bool samePixels(RLFrame *a, RLFrame *b) {
 }
 
 bool checkExposure(NSString *path,RLSettings settings) {
-    settings.engine3=true;
+    settings.tone=2;settings.engine3=true;settings.exposureEV=0;
     RLFrame *first=RLDecode(path,settings);
     if(!first.image || !first.linearCost)return false;
     RLRequest *r=[RLRequest new];
+    if([r adjust:first exposure:0 tone:1] || [r adjust:first exposure:1.01])return false;
     RLFrame *cold=[r adjust:first exposure:.60];
-    if(!cold.image || [cold.bins isEqualToData:first.bins])return false;
+    RLSettings direct=settings;
+    direct.exposureEV=.60;
+    if(!samePixels(cold,RLDecode(path,direct)) || [cold.bins isEqualToData:first.bins])return false;
     // Run the same idle work from GUI and command-line hosts. dispatch_sync
     // alone can run on the calling thread, which may be the main thread.
     dispatch_semaphore_t done=dispatch_semaphore_create(0);
@@ -199,7 +202,7 @@ extern "C" NSString *QualityReport(NSString *folder) {
         RLMetalStatus()];
     RLSettings s{};
     s.metal = s.demosaic = s.sharpen = s.luma = true;
-    s.tone = 1;
+    s.tone=2;s.engine3=true;
     s.quality = 11;
     s.locked = 1024;
     using Clock = std::chrono::steady_clock;
@@ -212,7 +215,7 @@ extern "C" NSString *QualityReport(NSString *folder) {
         for (int pass=0; pass<=5 && valid; ++pass) {
             for (int order=0; order<2; ++order) @autoreleasepool {
                 const int mode = order ^ (pass & 1);
-                s.engine3 = mode;
+                s.sharpen=mode;s.sharpenAmount=mode?65:0;
                 auto start = Clock::now();
                 RLFrame *frame = RLDecode(path,s);
                 auto end = Clock::now();
@@ -228,18 +231,32 @@ extern "C" NSString *QualityReport(NSString *folder) {
             }
         }
         if (!valid) continue;
+        if ([metrics[0] isEqualToString:metrics[1]])
+            [out appendFormat:@"ERROR sharpening did not change metrics at ISO %d\n",iso];
         for (int mode=0; mode<2; ++mode) {
             auto &times = ms[mode];
             std::sort(times,times+5);
             [out appendFormat:@"ISO %d %@ [%@] p50=%.2fms (%.2f-%.2f)%@\n",iso,
-                mode?@"engine3":@"baseline",engine[mode],times[2],times[0],times[4],metrics[mode]];
+                mode?@"sharpen65":@"sharpen0",engine[mode],times[2],times[0],times[4],metrics[mode]];
         }
-        if (![engine[0] isEqualToString:@"Metal · 边缘导向"] || ![engine[1] isEqualToString:RLAlderMetalLabel])
+        if (![engine[0] isEqualToString:RLAlderMetalLabel] || ![engine[1] isEqualToString:RLAlderMetalLabel])
             [out appendString:@"WARNING fallback detected, not a Metal comparison\n"];
     }
-    if (!checkExposure([folder stringByAppendingPathComponent:@"RLQuality-3200.dng"],s))
-        [out appendString:@"ERROR cached exposure pixels differ or cache unavailable\n"];
-    else [out appendString:@"PASS exposure cache, all bytes match at 0 and +0.60 EV\n"];
+    // Check both sides of the high-ISO threshold, including the bypass
+    // and colour-only paths. Cached and direct frames must match exactly.
+    bool match=true;
+    for(int iso : {100,3200,12800}) for(unsigned flags=0;flags<4;flags++) @autoreleasepool {
+        RLSettings selected=s;
+        selected.sharpen=true;selected.sharpenAmount=65;
+        selected.disableChroma=(flags&1)!=0;
+        selected.luma=(flags&2)!=0;
+        NSString *name=[NSString stringWithFormat:@"RLQuality-%d.dng",iso];
+        if(!checkExposure([folder stringByAppendingPathComponent:name],selected)){
+            match=false;
+            [out appendFormat:@"ERROR cache mismatch or unavailable ISO %d flags %u\n",iso,flags];
+        }
+    }
+    if(match)[out appendString:@"PASS 12 Alder exposure cache cases, all bytes match at 0 and +0.60 EV\n"];
     return out;
 }
 
@@ -255,7 +272,7 @@ int main(int argc,char **argv) {
         NSString *report=QualityReport(@(argv[1]));
         puts(report.UTF8String);
         return [report containsString:@"ERROR"] || [report containsString:@"WARNING"] ||
-               ![report containsString:[NSString stringWithFormat:@"engine3 [%@]", RLAlderMetalLabel]];
+               ![report containsString:[NSString stringWithFormat:@"sharpen65 [%@]", RLAlderMetalLabel]];
     }
 }
 #endif

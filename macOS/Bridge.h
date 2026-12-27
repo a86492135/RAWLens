@@ -10,6 +10,7 @@ typedef struct {
     bool disableChroma;
     double exposureEV;
     bool luma, preferSystem, engine3;
+    int sharpenAmount;
 } RLSettings;
 @interface RLFrame : NSObject
 @property(nonatomic,readonly,nullable) CGImageRef image;
@@ -33,6 +34,7 @@ typedef struct {
 @property(nonatomic,copy,nullable) void (^onUnpacked)(void);
 @property(nonatomic, readonly) BOOL isCancelled;
 - (nullable RLFrame *)adjust:(RLFrame *)previous exposure:(double)ev;
+- (nullable RLFrame *)adjust:(RLFrame *)previous exposure:(double)ev tone:(int)tone;
 - (RLFrame *)decode:(NSString *)path settings:(RLSettings)config;
 @end
 FOUNDATION_EXPORT RLFrame *RLDecode(NSString *path, RLSettings config);

@@ -8,7 +8,6 @@ mac="$(cd "$(dirname "$0")/.." && pwd -P)"
 (
     cd "$mac"
     bash compile.sh
-    clang++ -std=c++17 -O3 -DUSE_JPEG -DUSE_ZLIB -DUSE_X3FTOOLS -DRAWLENS_MAC_DECODERS \
-        -I../third_party/LibRaw-202611 Tests/UnpackBenchmark.cpp .build/libraw/libraw.a -lz -o .build/unpack-time
+    clang++ -std=c++17 -O3 Tests/UnpackBenchmark.cpp .build/libRawLens.a -lz -framework Foundation -framework ImageIO -framework CoreGraphics -o .build/unpack-time
 )
 exec "$mac/.build/unpack-time" "$@"

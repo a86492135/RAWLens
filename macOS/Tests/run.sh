@@ -1,44 +1,62 @@
 #!/bin/bash
-set -eu
-cd "$(dirname "$0")/.."
-bash compile.sh
-bash Tests/check-decoders.sh "$@"
-python3 Tests/BanyanFixtures.py .build/banyan-dng
-for test in BanyanDNG BanyanRows; do
-    clang++ -std=c++17 -O2 -DUSE_JPEG -DUSE_ZLIB -DUSE_X3FTOOLS -DRAWLENS_MAC_DECODERS \
-      -I../third_party/LibRaw-202611 "Tests/$test.cpp" .build/libraw/libraw.a -lz -o ".build/$test"
-done
-.build/BanyanDNG .build/banyan-dng/*.dng
-.build/BanyanRows
-clang++ -std=c++17 -O2 -Wall -Wextra -Werror Tests/SonyTile.cpp -o .build/test-sony-tile
-.build/test-sony-tile
-if [ -n "${RAWLENS_ARW_FIXTURE:-}" ]; then
-    clang++ -std=c++17 -O2 -DUSE_JPEG -DUSE_ZLIB -DUSE_X3FTOOLS -DRAWLENS_MAC_DECODERS \
-      -I../third_party/LibRaw-202611 Tests/SonyFallback.cpp .build/libraw/libraw.a -lz -o .build/test-sony-fallback
-    .build/test-sony-fallback "$RAWLENS_ARW_FIXTURE"
-fi
-python3 Tests/make_fixture.py .build/fixtures
-cat Detail.h Develop.metal > .build/Develop.metal
-clang++ -fobjc-arc -std=c++17 Tests/check.mm .build/libRawLens.a -lz -framework Foundation -framework Metal -framework CoreGraphics -framework CoreImage -o .build/check
-native=(.build/fixtures/*.dng)
+# Run with no flags on a logged-in desktop, or build and run in separate sessions.
+set -euo pipefail
+mode=all
+case "${1:-}" in
+    --compile-only|--native-only|--run-native|--gui-only) mode=$1;shift;;
+    --*) echo "Unknown mode $1" >&2;exit 2;;
+esac
+paths=()
 for path in "$@"; do
-  case "$path" in
-    *.[Nn][Ee][Ff]|*.[Cc][Rr]3) ;;
-    *) native+=("$path") ;;
-  esac
+    case "$path" in
+        /*) paths+=("$path");;
+        *) paths+=("$PWD/$path");;
+    esac
 done
-.build/check "${native[@]}"
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path .build/modules -import-objc-header Bridge.h Photos.swift Ratings.swift Tests/Workflow.swift .build/libRawLens.a -lc++ -lz -framework Metal -o .build/workflow
-.build/workflow "$@"
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -O -module-cache-path .build/modules Viewer.swift Tests/Geometry.swift -o .build/geometry
-.build/geometry
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path .build/modules Updates.swift Tests/UpdateChecks.swift -o .build/update-checks
-.build/update-checks
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path .build/modules -import-objc-header Bridge.h Photos.swift Ratings.swift Viewer.swift CardCopy.swift Session.swift Tests/RatingTests.swift .build/libRawLens.a -lc++ -lz -framework Metal -o .build/ratings
+cd "$(dirname "$0")/.."
+export MACOSX_DEPLOYMENT_TARGET=13.0
+native=(Focus SonyTile BanyanNikon BanyanCanon BanyanHE)
+if [[ "$mode" != --gui-only && "$mode" != --run-native ]]; then
+    bash compile.sh
+    python3 Tests/make_fixture.py .build/fixtures
+    python3 Tests/quality-fixtures.py .build/quality-fixtures
+    cat Detail.h Develop.metal > .build/Develop.metal
+    bash Tests/check-decoders.sh --compile-only
+    python3 Tests/DNGCodecs.py .build/dng-fixtures --metal
+    clang++ -std=c++17 -O2 -I. Tests/DNGCodecs.cpp .build/libRawLens.a -lz -o .build/dng-codecs
+    for test in "${native[@]}" SonyFallback; do
+        clang++ -std=c++17 -O2 "Tests/$test.cpp" -o ".build/$test"
+    done
+    link=(.build/libRawLens.a -lz -framework Foundation -framework CoreGraphics -framework Metal -framework ImageIO -framework CoreImage)
+    objc=(clang++ -fobjc-arc -std=c++17 -O2)
+    "${objc[@]}" Tests/DNGMetal.mm "${link[@]}" -o .build/dng-metal
+    "${objc[@]}" Tests/check.mm "${link[@]}" -o .build/check
+    "${objc[@]}" -DQUALITY_CLI Tests/QualityLab.mm "${link[@]}" -o .build/quality
+    "${objc[@]}" Tests/LocalSeries.mm "${link[@]}" -o .build/series
+    swift=(swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path .build/modules)
+    "${swift[@]}" -O Viewer.swift Tests/Geometry.swift -o .build/geometry
+    "${swift[@]}" Updates.swift Tests/UpdateChecks.swift -o .build/update-checks
+    bridge=(-import-objc-header Bridge.h Photos.swift Ratings.swift)
+    "${swift[@]}" "${bridge[@]}" Tests/Workflow.swift "${link[@]}" -lc++ -o .build/workflow
+    bridge+=(Viewer.swift CardCopy.swift Session.swift)
+    "${swift[@]}" "${bridge[@]}" Tests/RatingTests.swift "${link[@]}" -lc++ -o .build/ratings
+    "${swift[@]}" "${bridge[@]}" Tests/LargeFolders.swift "${link[@]}" -lc++ -o .build/large-folders
+fi
+if [[ "$mode" == --compile-only ]]; then exit 0; fi
+if [[ "$mode" != --gui-only ]]; then
+    for test in "${native[@]}"; do ".build/$test"; done
+    .build/dng-codecs .build/dng-fixtures
+    .build/decoders --fixtures ".build/fixtures/测试 01.dng" ${paths[@]+"${paths[@]}"}
+    for path in ${paths[@]+"${paths[@]}"}; do
+        case "$path" in *.[Aa][Rr][Ww]) .build/SonyFallback "$path";; esac
+    done
+    .build/geometry
+    .build/update-checks
+    .build/large-folders
+fi
+if [[ "$mode" == --native-only || "$mode" == --run-native ]]; then exit 0; fi
+.build/check ${paths[@]+"${paths[@]}"}
+.build/workflow ${paths[@]+"${paths[@]}"}
 .build/ratings
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path .build/modules -import-objc-header Bridge.h Photos.swift Ratings.swift Viewer.swift CardCopy.swift Session.swift Tests/LargeFolders.swift .build/libRawLens.a -lc++ -lz -framework Metal -o .build/large-folders
-.build/large-folders
-clang++ -std=c++17 -O2 -DUSE_JPEG -DUSE_ZLIB -DUSE_X3FTOOLS -DRAWLENS_MAC_DECODERS -I../third_party/LibRaw-202611 Tests/Focus.cpp .build/libraw/libraw.a -lz -o .build/focus
-.build/focus
-bash Tests/series.sh --compile-only
-echo "PASS local series CLI build"
+.build/dng-metal .build
+.build/quality .build/quality-fixtures

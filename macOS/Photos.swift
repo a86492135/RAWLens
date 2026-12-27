@@ -11,11 +11,20 @@ extension URL {
 }
 
 struct Options: Codable, Equatable {
-    var metal = true, demosaic = true, sharpen = true, embedded = false
-    var dcp = false, xtrans = false, noise = false
-    var quality: Int32 = 11
+    var sharpen = true
     var prefetch = true, histogram = true, key = "q"
     var lock: Int32 = 0
+    // Optional for older preferences. Toggling the control off remembers
+    // the user's last positive intensity without changing the RAW file.
+    private var sharpness: Int32?
+    static let defaultSharpness: Int32 = 65
+    var sharpenAmount: Int32 {
+        get { sharpen ? min(120,max(1,sharpness ?? Self.defaultSharpness)) : 0 }
+        set {
+            sharpen = newValue>0
+            if sharpen { sharpness=min(120,newValue) }
+        }
+    }
     static let defaultEV = 0.00
     // Older versions stored manual overrides in thirds. Keep their exact
     // value until the user chooses a new exposure or restores defaults.
@@ -38,10 +47,11 @@ struct Options: Codable, Equatable {
         return (n*100).rounded()/100
     }
     func canReExpose(as other:Options)->Bool {
-        var copy=self
-        copy.histogram=other.histogram;copy.prefetch=other.prefetch;copy.key=other.key
-        copy.exposureEV=other.exposureEV;copy.exposureThirds=other.exposureThirds
-        return copy==other
+        lock==other.lock && systemRaw==other.systemRaw && luma==other.luma &&
+        chroma==other.chroma && sharpenAmount==other.sharpenAmount
+    }
+    func rendersLike(_ other:Options)->Bool {
+        ev==other.ev && canReExpose(as:other)
     }
     mutating func stepExposure(_ direction:Int){
         // The first step from a legacy third lands on the next tenth.
@@ -79,8 +89,10 @@ struct Options: Codable, Equatable {
         set {disableChroma = !newValue}
     }
     var settings: RLSettings {
-        RLSettings(metal: metal, demosaic: demosaic, sharpen: sharpen, embedded: embedded,
-                   dcp: dcp, xtrans: xtrans, noise: noise, quality: quality, tone: 1, locked: lock, disableChroma: !chroma, exposureEV: ev, luma: luma, preferSystem: systemRaw, engine3: true)
+        RLSettings(metal:true, demosaic:true, sharpen:sharpen, embedded:false,
+                   dcp:false, xtrans:false, noise:false, quality:11, tone:2, locked:lock,
+                   disableChroma:!chroma, exposureEV:ev, luma:luma, preferSystem:systemRaw,
+                   engine3:true, sharpenAmount:sharpenAmount)
     }
     static func read() -> Options {
         guard let data = UserDefaults.standard.data(forKey:"options"),
@@ -204,15 +216,26 @@ func gridPreview(_ url:URL,speculative:Bool=false)->CGImage? {
     // Do not launch a full sensor decode for a row the user may scroll past.
     return speculative ? nil : embeddedThumbnail(url,edge:160,embeddedOnly:url.isRAW)
 }
+private func transientPreview(_ url:URL, foreground:Bool)->CGImage? {
+    // A cold selection competes with the sensor decoder for CPU time.
+    // Read the small Nikon JPEG while the original is developing. Keep
+    // the larger camera rendition for speculative neighbouring frames.
+    if foreground && url.pathExtension.lowercased()=="nef",
+       let quick=embeddedThumbnail(url,edge:640,embeddedOnly:true){return quick}
+    // A missing camera JPEG must not cause ImageIO to demosaic the same
+    // frame concurrently with the full-resolution foreground request.
+    return sonyPreview(url,edge:1900) ?? embeddedThumbnail(url,edge:1900,embeddedOnly:url.isRAW)
+}
 func thumbnail(_ url:URL,edge:Int) -> CGImage? {
     if let cg=sonyPreview(url,edge:edge){return cg}
-    if let cg=embeddedThumbnail(url,edge:edge){ return cg }
+    let dngTile=edge<=464 && url.pathExtension.lowercased()=="dng"
+    if let cg=embeddedThumbnail(url,edge:edge,embeddedOnly:dngTile){ return cg }
     guard url.isRAW,edge<=464,let reduced=RLReduced(url.path) else{return nil}
     return resized(reduced,edge:edge)
 }
 func embeddedThumbnail(_ url:URL, edge:Int, embeddedOnly:Bool=false) -> CGImage? {
     var flip:Int32 = 0
-    let jpeg = url.isRAW ? RLPreview(url.path,&flip,url.supportsRawRecovery && !embeddedOnly ? Int32(clamping:edge):0) : nil
+    let jpeg = url.isRAW ? RLPreview(url.path,&flip,Int32(clamping:edge)) : nil
     let src = jpeg.flatMap { CGImageSourceCreateWithData($0 as CFData,nil) } ?? CGImageSourceCreateWithURL(url as CFURL,nil)
     guard let src else { return nil }
     if embeddedOnly && jpeg == nil {
@@ -242,15 +265,18 @@ final class Photo {
     var ms = 0.0, gain: Float = 0
     let url:URL
     let rendered:Options
+    private let inputStamp:CameraMetadataCache.Stamp?
     private(set) var frame:RLFrame?
     var cost:Int { (image?.bytesPerRow ?? 0) * (image?.height ?? 0) + Int(frame?.linearCost ?? 0) + (fitImage?.bytesPerRow ?? 0)*(fitImage?.height ?? 0) }
     init(_ url: URL, _ options:Options, request:RLRequest=RLRequest(),source:Photo?=nil) {
         self.url=url;rendered=options
+        inputStamp = request.isCancelled ? nil:CameraMetadataCache.Stamp(url)
         let start = Date()
         if url.isRAW {
             var adjusted:RLFrame?
-            if let source,source.url==url,source.rendered.canReExpose(as:options),let previous=source.frame {
-                adjusted=request.adjust(previous,exposure:options.ev)
+            if let source,source.url==url,source.inputStamp != nil,source.inputStamp==inputStamp,
+               source.rendered.canReExpose(as:options),let previous=source.frame {
+                adjusted=request.adjust(previous,exposure:options.ev,tone:2)
             }
             guard !request.isCancelled else {error="cancelled";return}
             let f = adjusted ?? request.decode(url.path,settings:options.settings)
@@ -269,7 +295,7 @@ final class Photo {
                 }
                 engine=f.engine
                 ms=f.ms
-                gain=options.demosaic ? f.gain : 0
+                gain=f.gain
                 hist=f.bins.withUnsafeBytes {Array($0.bindMemory(to:UInt32.self))}
                 return
             }
@@ -299,6 +325,12 @@ final class Photo {
         addMetadata(info,url)
         sampleHistogram(full)
         ms = -start.timeIntervalSinceNow*1000
+    }
+    // The current photograph may outlive its cache entry. Check the actual
+    // file on the worker before reusing this frame after memory pressure.
+    func stillCurrent(for file:URL,options:Options)->Bool {
+        file==url && !previewOnly && image != nil && rendered.rendersLike(options) &&
+        inputStamp != nil && inputStamp==CameraMetadataCache.Stamp(file)
     }
     // Dropping an evicted Metal frame can release several hundred MB.
     // Keep the last cache reference off the main run loop.
@@ -409,7 +441,7 @@ final class Pipeline {
         previewJobs.removeValue(forKey:url)?.cancel()
     }
     func planPreviews(_ list:[URL],index:Int,direction:Int,rapid:Bool,enabled:Bool,
-                      needsImage:Bool,show:@escaping(CGImage)->Void){
+                      needsImage:Bool,options:Options=Options(),show:@escaping(CGImage)->Void){
         guard list.indices.contains(index) else{stopPreviews();return}
         let current=list[index]
         wantedPreview=needsImage ? current:nil
@@ -422,7 +454,7 @@ final class Pipeline {
                 if list.indices.contains(offset) {targets.append(list[offset])}
             }
         }
-        let missing=targets.filter{cachedPreview($0)==nil && cache.object(forKey:$0 as NSURL)==nil}
+        let missing=targets.filter{cachedPreview($0)==nil && ready($0,options:options)==nil}
         for (url,op) in previewJobs where !missing.contains(url) {
             op.cancel();previewJobs[url]=nil
         }
@@ -435,7 +467,7 @@ final class Pipeline {
             previewJobs[url]=op
             op.addExecutionBlock { [weak self,weak op] in
                 guard op?.isCancelled==false else{return}
-                let result=autoreleasepool {thumbnail(url,edge:1900)}
+                let result=autoreleasepool {transientPreview(url,foreground:url==current)}
                 guard op?.isCancelled==false else{return}
                 DispatchQueue.main.async {
                     guard let self,let op,self.previewJobs[url]===op else{return}
@@ -466,8 +498,11 @@ final class Pipeline {
         !constrained && hardware.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue &&
         hardware.activeProcessorCount>=8 && hardware.physicalMemory>=15*1024*1024*1024
     }
+    private var tunedLimit:Bool?
     private func tune(){
         let limited=constrained || hardware.thermalState.rawValue>=ProcessInfo.ThermalState.serious.rawValue
+        guard tunedLimit != limited else{return}
+        tunedLimit=limited
         full.maxConcurrentOperationCount = limited ? 1 : (wide ? 3:2)
         thumbs.maxConcurrentOperationCount = limited ? 1 : min(5,max(2,hardware.activeProcessorCount/2))
         preview.maxConcurrentOperationCount = limited ? 1:(wide ? 3:2)
@@ -511,12 +546,19 @@ final class Pipeline {
         cache.countLimit = 8
     }
     deinit {pressure?.cancel()}
-    func clear(resetThumbs:Bool=true) {
+    func ready(_ url:URL,options:Options)->Photo? {
+        guard let hit=cache.object(forKey:url as NSURL),hit.rendered.rendersLike(options) else{return nil}
+        return hit
+    }
+    func clear(resetThumbs:Bool=true,retainForExposure:Bool=false) {
         version+=1
         pending.values.forEach{$0.cancel()}
         full.cancelAllOperations();stopPreviews()
         if resetThumbs {gridImages.removeAllObjects();renditions.removeAllObjects();thumbs.cancelAllOperations();thumbnails.removeAll();small.removeAllObjects()}
-        cache.removeAllObjects();pending.removeAll()
+        // Retain existing bounded entries only for EV changes. They remain
+        // eligible as linear sources, never as display hits under the new EV.
+        if resetThumbs || !retainForExposure || constrained {cache.removeAllObjects()}
+        pending.removeAll()
     }
     func cancelExcept(_ url:URL?=nil){
         for (key,job) in pending {
@@ -535,7 +577,8 @@ final class Pipeline {
         var foreground:BlockOperation?
         var unpacked:BlockOperation?
         for (i,url) in urls.enumerated() {
-            if let existing = cache.object(forKey:url as NSURL){if i==0{done(url,existing)};continue}
+            let cached=cache.object(forKey:url as NSURL)
+            if let cached,cached.rendered.rendersLike(options) {if i==0{done(url,cached)};continue}
             if let job=pending[url] {
                 if i==0 {foreground=job.op}
                 job.op.queuePriority = i==0 ? .veryHigh : .low
@@ -545,7 +588,7 @@ final class Pipeline {
             let op=BlockOperation()
             if i==0 {
                 foreground=op
-                if wide && url.isRAW && options.metal && urls.count>1 {
+                if wide && url.isRAW && urls.count>1 {
                     // The first neighbour can begin when the GPU takes over.
                     // On an unsupported file, cancellation or a system decode,
                     // release the dependency on completion instead.
@@ -560,11 +603,14 @@ final class Pipeline {
             // Only one speculative full image can be in flight. Promote it
             // directly if it becomes the active frame.
             if i>1,let previous=pending[urls[i-1]] {op.addDependency(previous.op)}
-            let prior=i==0 ? source:nil
+            let prior=(i==0 ? source:nil) ?? cached
             op.queuePriority = i==0 ? .veryHigh : (i==1 ? .normal:.low)
-            op.addExecutionBlock { [weak self,weak op] in
+            op.addExecutionBlock { [weak self,weak op,weak prior] in
                 guard op?.isCancelled == false else {return}
-                let result = autoreleasepool { Photo(url,options,request:request,source:prior) }
+                let result = autoreleasepool { () -> Photo in
+                    if let prior,prior.stillCurrent(for:url,options:options){return prior}
+                    return Photo(url,options,request:request,source:prior)
+                }
                 guard op?.isCancelled==false else{return}
                 DispatchQueue.main.async {
                     guard let self,self.version==id,let op,!op.isCancelled,self.pending[url]?.op===op else{return}

@@ -47,7 +47,7 @@ def header(iso):
     put(50721, 10, [v for x in matrix for v in (x, 10000)])
     put(50728, 5, [1, 2, 1, 1, 2, 3])
     start = 14 + 12 * len(tags)
-    # LibRaw reads PhotographicSensitivity from the Exif sub-IFD.
+    # Store PhotographicSensitivity from the Exif sub-IFD.
     offset = start + sum(len(b) + len(b) % 2 for t, n, b in tags.values() if len(b) > 4)
     exif = struct.pack('<HHHIII', 1, 34855, 3, 1, iso, 0)
     put(34665, 4, offset)
@@ -107,4 +107,14 @@ if __name__ == '__main__':
         raise SystemExit('Use a fresh directory on the Mac, outside /Volumes.')
     output.mkdir(parents=True, exist_ok=True)
     for speed in (100, 3200, 12800):
-        write(output / f'RLQuality-{speed}.dng', speed)
+        target = output / f'RLQuality-{speed}.dng'
+        if target.exists():
+            import tempfile
+            import filecmp
+            with tempfile.TemporaryDirectory(dir=output) as scratch:
+                candidate = Path(scratch) / target.name
+                write(candidate, speed)
+                if not filecmp.cmp(candidate, target, shallow=False):
+                    raise SystemExit(f'Existing data differs from fixture: {target}')
+        else:
+            write(target, speed)

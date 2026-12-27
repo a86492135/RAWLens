@@ -19,6 +19,41 @@ struct FilmstripLayout {
     }
 }
 
+// A discrete wheel moves one frame per detent. Trackpads report small
+// point deltas, so consume movement in steps and ignore the momentum tail.
+// A horizontal gesture is always left to NSScrollView, including its inertia.
+struct FilmstripWheel {
+    private var vertical:Bool?
+    private var remainder:CGFloat=0
+    private var last:TimeInterval?
+    mutating func movement(x:CGFloat,y:CGFloat,precise:Bool,phase:NSEvent.Phase,
+                           momentum:NSEvent.Phase,time:TimeInterval)->Int? {
+        if !momentum.isEmpty {return vertical == true ? 0:nil}
+        if !precise {
+            self=Self()
+            guard abs(y)>abs(x) else{return nil}
+            return y>0 ? -1:1
+        }
+        if phase.contains(.began) || phase.contains(.mayBegin) || last.map({time-$0>0.25}) == true {
+            self=Self()
+        }
+        last=time
+        if phase.contains(.cancelled) || phase.contains(.ended) {
+            remainder=0
+            return vertical == true ? 0:nil
+        }
+        guard x != 0 || y != 0 else{return vertical == true ? 0:nil}
+        if vertical==nil {vertical=abs(y)>abs(x)}
+        guard vertical==true else{return nil}
+        if y*remainder>0 {remainder=0} // reverse immediately, without old drift
+        remainder-=y
+        let threshold=FilmstripLayout.step/2
+        let steps=Int(max(-4,min(4,remainder/threshold)))
+        remainder.formTruncatingRemainder(dividingBy:threshold)
+        return steps
+    }
+}
+
 // Zoom is in physical display pixels per image pixel. Keep all geometry
 // in view points except at this boundary, including on a second display.
 struct PhotoGeometry {
@@ -149,8 +184,8 @@ final class Viewport:NSView {
         self.proxy=proxy;markerScale=0
         let now=CACurrentMediaTime()
         let changed=lastFile != file
-        let dissolve=changed && focus.isEmpty && image != nil && picture != nil && zoom == nil &&
-            now-lastSwap>0.11 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let dissolve=changed && !preview && !self.preview && focus.isEmpty && image != nil && picture != nil && zoom == nil &&
+            now-lastSwap>0.15 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if changed {lastSwap=now}
         lastFile=file
         photoLayer.removeAnimation(forKey:"inspection")
@@ -173,7 +208,7 @@ final class Viewport:NSView {
         detailLayer.contents=nil
         if dissolve {
             let fade=CATransition()
-            fade.type = .fade;fade.duration=0.145
+            fade.type = .fade;fade.duration=0.12
             fade.timingFunction=CAMediaTimingFunction(controlPoints:0.19,0.72,0.25,1)
             photoLayer.add(fade,forKey:"photo")
         }

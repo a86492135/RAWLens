@@ -1,7 +1,38 @@
 import AppKit
 
 @main enum GeometryTest {
+    static func checkWheel(){
+        var wheel=FilmstripWheel()
+        func tick(_ dy:CGFloat,x:CGFloat=0,precise:Bool=true,
+                  phase:NSEvent.Phase = .changed,momentum:NSEvent.Phase=[],
+                  time:TimeInterval=1)->Int? {
+            wheel.movement(x:x,y:dy,precise:precise,phase:phase,momentum:momentum,time:time)
+        }
+        // Notched mouse wheels can have accelerated delta values.
+        precondition(tick(-1,precise:false)==1)
+        precondition(tick(14,precise:false) == -1)
+        precondition(tick(0,x:1,precise:false)==nil)
+        // Trackpad: accumulate fractional travel, discard drift on reversal.
+        precondition(tick(-19,phase:.began)==0)
+        precondition(tick(-21)==0 && tick(-17)==1)
+        precondition(tick(-50)==0 && tick(9)==0 && tick(48) == -1)
+        precondition(tick(-120)==2)
+        precondition(tick(-500)==4)
+        precondition(tick(0,phase:.ended)==0)
+        precondition(tick(-160,phase:[],momentum:.began)==0)
+        precondition(tick(-100,phase:[],momentum:.changed)==0)
+        precondition(tick(0,phase:[],momentum:.ended)==0)
+        // A two-finger horizontal pan retains its axis when it drifts vertically.
+        precondition(tick(-1,x:5,phase:.began)==nil)
+        precondition(tick(-95,x:4)==nil)
+        precondition(tick(-5,x:6,phase:[],momentum:.changed)==nil)
+        precondition(tick(-54,phase:.began)==0)
+        precondition(tick(-4,time:1.5)==0)
+        precondition(tick(-54,time:1.51)==1)
+        print("PASS filmstrip wheel direction, step accumulation, reversal, momentum and horizontal pan")
+    }
     static func main(){
+        checkWheel()
         for count in [0,1,8,919,1300,10000] {
             for width:CGFloat in [1, 113, 445, 912, 4096] {
                 let strip=FilmstripLayout(count:count,width:width)

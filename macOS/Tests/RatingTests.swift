@@ -21,6 +21,9 @@ import ImageIO
         CGImageDestinationAddImageFromSource(out,source,0,nil)
         precondition(CGImageDestinationFinalize(out))
         try fm.copyItem(at:jpg1,to:jpg2)
+        let fake=tmp.appendingPathComponent("renamed.dng")
+        try fm.copyItem(at:jpg1,to:fake)
+        precondition(thumbnail(fake,edge:160)==nil)
         let plain=try FolderFiles(jpg)
         let tally=try FolderFiles(jpg,marks:[jpg1.path:Mark(stars:0,keep:true)])
         precondition(tally.kept==1 && tally.remaining==[false:1])
@@ -61,11 +64,61 @@ import ImageIO
         done{!s.busy && !s.scanning && s.current != nil}
         precondition(s.url==jpeg && s.list.count==2 && s.mark.stars==3 && !s.raw && s.bulkCount==1)
         precondition(s.photoshopSource()==jpeg)
+        precondition(!s.canClean && s.trashTargets(bulk:false).isEmpty && s.trashTargets(bulk:true).isEmpty)
         s.toggleGrid()
+        precondition(s.canClean && s.trashTargets(bulk:false)==[jpeg] && s.trashTargets(bulk:true)==[jpeg])
+        precondition(s.trashTargets(bulk:false,photo:raw)==[raw] && s.trashTargets(bulk:false,photo:jpg1).isEmpty)
+        precondition(s.trashTargets(bulk:true,photo:raw).isEmpty)
+        s.selectGridTile(raw)
+        precondition(s.grid && s.url==raw && s.trashTargets(bulk:true).isEmpty && !s.canClean)
+        s.refilter(.kept)
+        precondition(s.trashTargets(bulk:false,photo:jpeg).isEmpty && s.trashTargets(bulk:true).isEmpty)
+        s.refilter(.all);s.selectGridTile(jpeg)
+        s.scanning=true
+        precondition(!s.canClean && s.trashTargets(bulk:true).isEmpty)
+        s.scanning=false
+        precondition(s.canClean)
+        var asked=[Session.RemovalStep]()
+        for stop in [Session.RemovalStep.review,.confirm] {
+            asked=[]
+            let result=s.confirmedTargets(bulk:true){step,items in
+                precondition(items==[jpeg]);asked.append(step);return step != stop
+            }
+            precondition(result.isEmpty && asked.last==stop)
+        }
+        asked=[]
+        precondition(s.confirmedTargets(bulk:true){step,_ in asked.append(step);return true}==[jpeg])
+        precondition(asked == [.review,.confirm])
+        precondition(s.confirmedTargets(bulk:false){step,_ in step == .confirm}==[jpeg])
+        for change in [Session.RemovalStep.review,.confirm] {
+            asked=[]
+            let result=s.confirmedTargets(bulk:true){step,_ in
+                asked.append(step);if step==change {s.selectGridTile(raw)};return true
+            }
+            precondition(result.isEmpty && asked.last==change)
+            s.selectGridTile(jpeg)
+        }
+        s.selectGridTile(raw)
+        s.edit()
+        precondition(s.canClean && s.trashTargets(bulk:true)==[raw])
+        asked=[]
+        let allRAW=s.confirmedTargets(bulk:true){step,items in
+            precondition(items==[raw]);asked.append(step);return true
+        }
+        precondition(asked == [.review,.confirm] && allRAW==[raw])
+        let changed=s.confirmedTargets(bulk:true){step,_ in
+            if step == .confirm {s.edit()}
+            return true
+        }
+        precondition(changed.isEmpty && !s.canClean && s.mark.keep)
+        s.selectGridTile(jpeg)
+        print("PASS both cancellation points, selection changes and second confirmation")
+        print("PASS grid-only trash targeting, filtered selection, stale context menu and keep protection")
         precondition(s.photoshopSource(raw)==raw && s.url==jpeg)
         precondition(s.photoshopSource(sidecar)==nil && s.photoshopSource(jpg1)==nil)
         s.busy=true
         precondition(s.photoshopSource(raw)==nil)
+        precondition(s.trashTargets(bulk:false).isEmpty && s.trashTargets(bulk:true).isEmpty)
         s.busy=false
         let request=Session.finderPreviewRequest(raw)
         precondition(request.iconMode && request.size.width*request.scale==512)

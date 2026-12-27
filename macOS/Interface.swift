@@ -11,6 +11,19 @@ private func ease(_ duration:Double)->Animation? {
 }
 private let pageTransition=AnyTransition.opacity.combined(with:.scale(scale:0.987))
 
+private struct CardCopyStyle:ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View {
+        let mint = Color(red:0.30,green:0.91,blue:0.77)
+        configuration.label
+            .padding(.horizontal,12).frame(minHeight:28)
+            .foregroundStyle(enabled ? base:mint.opacity(0.82))
+            .background(mint.opacity(enabled ? (configuration.isPressed ? 0.78:1):0.10),in:Capsule())
+            .overlay(Capsule().strokeBorder(mint.opacity(enabled ? 0:0.36)))
+            .contentShape(Capsule())
+    }
+}
+
 final class Cell:ObservableObject {
     @Published var photo:NSImage?
     let id=UUID()
@@ -90,6 +103,8 @@ private final class StripScroller:NSScrollView {
     private var host:NSHostingView<VisibleStrip>?
     private weak var session:Session?
     private var selected:Int?
+    private var wheel=FilmstripWheel()
+    private var listRevision:Int?
     private var lastWidth:CGFloat=0
     private var syncing=false
     override init(frame:NSRect){
@@ -105,9 +120,28 @@ private final class StripScroller:NSScrollView {
     }
     required init?(coder:NSCoder){fatalError()}
     override func layout(){super.layout();sync()}
+    override func scrollWheel(with event:NSEvent){
+        guard let session,!session.grid,!session.busy,session.list.count>1,
+              bounds.contains(convert(event.locationInWindow,from:nil)) else {
+            wheel=FilmstripWheel()
+            return
+        }
+        guard let steps=wheel.movement(x:event.scrollingDeltaX,y:event.scrollingDeltaY,
+            precise:event.hasPreciseScrollingDeltas,phase:event.phase,
+            momentum:event.momentumPhase,time:event.timestamp) else{
+            super.scrollWheel(with:event)
+            return
+        }
+        let target=max(0,min(session.list.count-1,session.index+steps))
+        if target != session.index {session.select(target)}
+    }
     func sync(_ model:Session?=nil){
         if let model {session=model}
         guard let session,!syncing,contentSize.width>0 else{return}
+        if listRevision != session.listRevision {
+            wheel=FilmstripWheel()
+            listRevision=session.listRevision
+        }
         syncing=true
         defer {syncing=false;updateCells()}
         let width=contentSize.width
@@ -160,6 +194,7 @@ struct Strip:View {
             }.padding(.leading,14).fixedSize()
             Divider().frame(height:54)
             Filmstrip(session:s).frame(maxWidth:.infinity).frame(height:78)
+                .help("上下滚动切换照片，左右滚动浏览缩略图")
         }.padding(.trailing,10).frame(height:92)
         .background(.ultraThinMaterial)
         .background(GlassLight()).clipShape(RoundedRectangle(cornerRadius:21,style:.continuous))
@@ -191,13 +226,14 @@ struct RatingMenu:View {
 
 struct PhotoshopButton:View {
     @ObservedObject var s:Session
+    var compact=false
     var body:some View {
         Button { s.openPhotoshop() } label:{
             HStack(spacing:5) {
                 Text("Ps").font(.system(size:12,weight:.bold)).foregroundStyle(Color(red:0.25,green:0.76,blue:1))
                     .frame(width:22,height:22).background(Color(red:0,green:0.11,blue:0.23),in:RoundedRectangle(cornerRadius:5))
-                Text("导入 PS").font(.system(size:12,weight:.medium))
-            }.fixedSize().padding(.trailing,9).padding(.leading,3).padding(.vertical,3)
+                if !compact {Text("导入 PS").font(.system(size:12,weight:.medium))}
+            }.fixedSize().padding(.trailing,compact ? 3:9).padding(.leading,3).padding(.vertical,3)
                 .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:8)).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(s.busy || s.url==nil || s.openingPS)
             .accessibilityLabel("导入 PS").help("用 Photoshop 打开当前原片  ⇧⌘P")
@@ -219,19 +255,9 @@ struct Workbench:View {
         Menu{
             option("优先使用系统 RAW",\.systemRaw)
             Divider()
-            option("Metal 加速",\.metal)
-            option("去马赛克   D",\.demosaic)
-            Menu("去马赛克算法"){
-                ForEach([11,12,4,3,2,0],id:\.self){i in
-                    let name=[11:"Metal 边缘导向 / CPU DHT",12:"AAHD",4:"DCB",3:"AHD",2:"PPG",0:"双线性"][i]!
-                    Button((s.opts.quality==Int32(i) ? "✓  ":"")+name){s.change{$0.quality=Int32(i)}}
-                }
-            }
-            option("X-Trans 加速（实验）   X",\.xtrans)
-            option("捕获锐化 50   S",\.sharpen)
+            option("捕获锐化  "+(s.opts.sharpen ? String(s.opts.sharpenAmount):"关闭")+"   S",\.sharpen)
             option("抑制亮度噪点",\.luma)
             option("自动彩噪抑制",\.chroma)
-            option("小波降噪（CPU）",\.noise)
             Divider()
             Menu("预览曝光  "+Options.evText(s.opts.ev)){
                 ForEach(s.opts.evPresets,id:\.self){value in
@@ -239,10 +265,8 @@ struct Workbench:View {
                         s.change{$0.ev=value}
                     }
                 }
-            }.disabled(!s.opts.demosaic || !s.raw)
-            option("优先嵌入矩阵   C",\.embedded)
-            option("优先 Adobe Standard DCP   P",\.dcp).disabled(!s.opts.demosaic)
-            Button(s.opts.lock==0 ? "锁定 AgX 增益   L":"释放增益   L"){s.lockGain()}.disabled(!s.opts.demosaic)
+            }.disabled(!s.raw)
+            Button(s.opts.lock==0 ? "锁定场景增益   L":"释放增益   L"){s.lockGain()}.disabled(!s.raw)
             Divider()
             option("预取相邻照片",\.prefetch)
             option("显示直方图",\.histogram)
@@ -281,7 +305,7 @@ struct Workbench:View {
                 Text(s.url?.lastPathComponent ?? "没有照片").font(.headline).lineLimit(1).truncationMode(.middle)
                 let size=s.current?.rows.first(where:{$0.first=="大小"})?.last
                 Text(["\(s.list.isEmpty ? 0:s.index+1) / \(s.list.count)",s.url?.pathExtension.uppercased(),size].compactMap{$0}.joined(separator:"   ·   "))
-                    .monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                    .monospacedDigit().font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
             }.frame(maxWidth:.infinity).help(s.url?.path ?? "")
             }
             Button(action:s.toggleGrid){
@@ -293,7 +317,7 @@ struct Workbench:View {
                 Button(action:s.copyKept){
                     Label("一键拷卡 · \(s.keptInFolder)",systemImage:"externaldrive.badge.plus")
                         .font(.system(size:12,weight:.semibold)).monospacedDigit().fixedSize()
-                }.buttonStyle(.borderedProminent).disabled(s.busy || s.keptInFolder==0)
+                }.buttonStyle(CardCopyStyle()).disabled(s.busy || s.keptInFolder==0)
                     .help("点击照片左上角圆圈保留，拷贝整个文件夹中已保留的原片  ⌘E")
                 Picker("缩略图大小",selection:$s.tileSize){
                     Text("小").tag(112);Text("中").tag(168);Text("大").tag(234)
@@ -334,21 +358,16 @@ struct Workbench:View {
             }}
             RatingMenu(s:s)
             Button {s.edit()} label:{
-                Label(s.mark.keep ? "已保留":"保留",systemImage:s.mark.keep ? "checkmark.circle.fill":"circle").frame(width:78,height:21)
+                Label(s.mark.keep ? "已保留":"保留图片",systemImage:s.mark.keep ? "checkmark.circle.fill":"circle").frame(width:78,height:21)
             }.foregroundStyle(s.mark.keep ? accent:.primary).help("保留  \(s.opts.key.uppercased()) / 空格")
             Spacer()
             ViewThatFits(in:.horizontal) {
                 Text("已保留 \(s.count) 张").foregroundStyle(accent).fixedSize()
-                EmptyView()
+                Color.clear.frame(width:0,height:0)
             }
             PhotoshopButton(s:s)
             icon("在访达中显示","folder.badge.magnifyingglass",s.reveal)
             icon("复制已保留的原片","square.and.arrow.up",s.copyKept).disabled(s.count==0)
-            Menu{
-                Button("当前照片移到废纸篓…"){s.trash(bulk:false)}
-                Divider()
-                Button("清理未保留的 \(s.bulkType)（\(s.bulkCount) 张）…"){s.trash(bulk:true)}.disabled(s.filter != .all || s.bulkCount==0 || s.scanning || s.marks.failure != nil)
-            }label:{Image(systemName:"trash").font(.system(size:15))}.menuStyle(.borderlessButton).fixedSize()
         }.padding(.horizontal,16).frame(height:46).background(raised).disabled(s.url==nil)
     }
     var stage:some View {
@@ -390,13 +409,8 @@ struct Workbench:View {
                     }
                 } else if f.previewOnly {
                     HStack(spacing:10) {
-                        Label(s.opts.demosaic ? "仅显示相机内嵌预览" : "无可用 CFA 数据  ·  相机内嵌预览",
-                              systemImage:"exclamationmark.triangle").help(f.error)
-                        if s.opts.demosaic {
-                            Button("重试显影"){s.select(s.index)}
-                        } else {
-                            Button("开启显影"){s.change{$0.demosaic=true}}
-                        }
+                        Label("仅显示相机内嵌预览",systemImage:"exclamationmark.triangle").help(f.error)
+                        Button("重试显影"){s.select(s.index)}
                     }.font(.callout).padding(10).background(.black.opacity(0.76),in:Capsule())
                         .frame(maxHeight:.infinity,alignment:.bottom).padding()
                 }

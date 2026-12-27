@@ -69,6 +69,38 @@ Bytes encode(const Pixels &src, bool reverse, bool variable=false) {
     return b;
 }
 
+// A stuffed byte may straddle either SIMD vector or the scalar tail.
+// Check the exact readable and writable extents, including short windows.
+void checkStuffing() {
+    for(unsigned n=1;n<=72;n++){
+        for(unsigned marker=0;marker<=n;marker++){
+            Bytes source(n,42);
+            if(marker<n)source[marker]=255;
+            Bytes stuffed=source;
+            if(marker<n)stuffed.insert(stuffed.begin()+marker+1,0);
+            for(unsigned capacity : {n,n-1,n/2}){
+                Bytes buffer(n+1,123);
+                const auto *input=stuffed.data();
+                auto *output=buffer.data();
+                assert(rlsony::detail::unstuff(input,stuffed.data()+stuffed.size(),
+                                               output,buffer.data()+capacity));
+                assert(output==buffer.data()+capacity);
+                assert(input==stuffed.data()+capacity+(marker<capacity));
+                assert(std::equal(buffer.begin(),buffer.begin()+capacity,source.begin()));
+                assert(buffer[capacity]==123);
+            }
+            if(marker<n){
+                stuffed[marker+1]=217;
+                const auto *input=stuffed.data();
+                Bytes buffer(n);
+                auto *output=buffer.data();
+                assert(!rlsony::detail::unstuff(input,stuffed.data()+stuffed.size(),
+                                                output,buffer.data()+n));
+            }
+        }
+    }
+}
+
 // Exhaust every pair-table prefix, including invalid and incomplete ones.
 // Several continuation patterns exercise both signs beyond the lookup.
 // Compare against sequential single-symbol reads and their final cursors.
@@ -93,6 +125,7 @@ void checkPairs(const Bytes &tile) {
 }
 
 int main() {
+    checkStuffing();
     Pixels src(512*stride,65535), dst(src);
     auto decode=[&](const Bytes &b) {
         return rlsony::decodeTile(b.data(),b.size(),dst.data(),stride);
@@ -102,6 +135,14 @@ int main() {
         seed=1664525u*seed+1013904223u;
         src[y*stride+x]=y<32 ? 8192 : y<64 ? ((x&2) ? 16383 : 0) : seed>>18;
     }
+    // The largest valid prediction changes in the low and high halves
+    // must not carry into the adjoining pixel, even at row transitions.
+    Pixels extremes(512*stride,65535);
+    for(unsigned y=0;y<512;y++)for(unsigned x=0;x<512;x++)
+        extremes[y*stride+x]=((x^(x>>1)^(y>>1))&1)?16383:0;
+    auto extremeTile=encode(extremes,false,true);
+    assert(decode(extremeTile) && dst==extremes);
+
     auto data=encode(src,false);
     assert(decode(data) && src==dst);
     std::fill(dst.begin(),dst.end(),65535);
@@ -112,13 +153,31 @@ int main() {
     checkPairs(data); checkPairs(reversed); checkPairs(variable);
     std::fill(dst.begin(),dst.end(),65535);
     assert(decode(variable) && src==dst);
+    // Paired workers must keep the two reservoirs, row predictors and
+    // padded output pitches independent, even for different scan lengths.
+    Pixels other(src),firstOut(512*stride,65535),secondOut(firstOut);
+    for(unsigned y=0;y<512;y++)for(unsigned x=0;x<512;x++)
+        other[y*stride+x]=(x+3*y)&16383;
+    auto second=encode(other,false,true);
+    auto paired=[&](const Bytes &a,const Bytes &b){
+        const unsigned char* inputs[]={a.data(),b.data()};
+        const std::size_t sizes[]={a.size(),b.size()};
+        unsigned short* outputs[]={firstOut.data(),secondOut.data()};
+        return rlsony::detail::decodeLanes<2>(inputs,sizes,outputs,stride);
+    };
+    assert(paired(variable,second) && firstOut==src && secondOut==other);
+    assert(paired(second,variable) && firstOut==other && secondOut==src);
+    assert(!paired(variable,reversed)); // different DHTs cannot share a table
     auto truncated=variable;
     truncated.erase(truncated.end()-3);
     assert(!decode(truncated));
+    assert(!paired(second,truncated) && !paired(truncated,second));
     // Force the first 14-bit jump to end in an unused prefix.
     auto invalid=variable;
     invalid[76]=255; invalid[77]=0; invalid[78]=0xc0;
     assert(!decode(invalid));
+    assert(!paired(invalid,second) && !paired(second,invalid));
+    assert(paired(second,variable) && firstOut==other && secondOut==src);
     assert(!rlsony::decodeTile(nullptr,data.size(),dst.data(),stride));
     assert(!rlsony::decodeTile(data.data(),data.size(),nullptr,stride));
     assert(!rlsony::decodeTile(data.data(),data.size(),dst.data(),511));

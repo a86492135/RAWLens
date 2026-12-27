@@ -36,7 +36,7 @@ int main(int argc,char **argv){@autoreleasepool{
     }
     RLSettings settings{};
     settings.metal=settings.demosaic=settings.sharpen=settings.luma=settings.engine3=true;
-    settings.quality=11;settings.tone=1;settings.exposureEV=0;
+    settings.sharpenAmount=65;settings.quality=11;settings.tone=2;settings.exposureEV=0;
     std::vector<double> wall, unpack;
     NSMutableArray<RLFrame*> *held=[NSMutableArray array];
     for(int pass=1;pass<=4;pass++){

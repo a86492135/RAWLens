@@ -1,61 +1,50 @@
-// Synthetic maker-note fixtures, with no image or camera serial data.
+// RawLens macOS • GPL-3.0-only
 #include "../raw_engine.h"
 #include "../AFFrame.h"
 #include <cassert>
 #include <cstdio>
-static bool near(double v,double expected){return std::abs(v-expected)<1e-9;}
+static bool near(double x,double y){return std::abs(x-y)<1.e-9;}
 int main(){
-    auto raw=std::make_unique<LibRaw>();
-    auto &d=raw->imgdata;
-    d.idata.maker_index=LIBRAW_CAMERAMAKER_Sony;
-    auto &loc=d.makernotes.sony.FocusLocation;
-    loc[0]=6000;loc[1]=4000;loc[2]=1200;loc[3]=1200;
-    const double xy[][2]={{.2,.3},{.8,.3},{.2,.7},{.8,.7},{.3,.2},{.3,.8},{.7,.2},{.7,.8}};
-    for(int flip=0;flip<8;flip++){
-        d.sizes.flip=flip;
-        auto a=af::read(d);
-        assert(a.size()==1 && near(a[0].x,xy[flip][0]) && near(a[0].y,xy[flip][1]));
-    }
-    loc[0]=100;assert(af::read(d).empty());
-    auto &m=d.makernotes;
-    m.common.afcount=1;
-    auto &a=m.common.afdata[0];
-    // The LibRaw instance frees AFInfoData when it is destroyed.
-    a.AFInfoData=(unsigned char*)calloc(128,1);
-    auto set=[&](int i,int value){
-        int b=a.AFInfoData_order==0x4d4d;
-        a.AFInfoData[i+b]=value&255;
-        a.AFInfoData[i+1-b]=(value>>8)&255;
-    };
-    for(auto order:{0x4949,0x4d4d}){
-        a.AFInfoData_order=order;d.sizes.flip=0;
-        memset(a.AFInfoData,0,128);
-        d.idata.maker_index=LIBRAW_CAMERAMAKER_Canon;
-        strcpy(d.idata.model,"EOS fixture");
-        a.AFInfoData_tag=0x26;a.AFInfoData_length=34;
-        set(0,34);set(4,2);set(6,2);set(12,6000);set(14,4000);
-        set(16,360);set(18,100);set(20,320);set(22,240);
-        set(24,-1200);set(26,300);set(28,600);set(30,0);set(32,1);
-        auto regions=af::read(d);
+    for(bool little:{false,true}){
+        NativeTags tags;
+        tags.little=little;
+        auto put=[&](int p,int v){
+            tags.af.at(p+!little)=uint8_t(v);
+            tags.af.at(p+little)=uint8_t(unsigned(v)>>8);
+        };
+        tags.af.resize(8);put(0,6000);put(2,4000);put(4,1200);put(6,1200);
+        const double xy[][2]={{.2,.3},{.8,.3},{.2,.7},{.8,.7},{.3,.2},{.3,.8},{.7,.2},{.7,.8}};
+        for(int i=0;i<8;i++){
+            tags.flip=i;
+            auto points=af::read(tags);
+            assert(points.size()==1 && near(points[0].x,xy[i][0]) && near(points[0].y,xy[i][1]));
+        }
+        put(0,100);assert(af::read(tags).empty());
+        tags.flip=0;
+        tags.af.assign(34,0);
+        put(0,34);put(4,2);put(6,2);put(12,6000);put(14,4000);
+        put(16,360);put(18,100);put(20,320);put(22,240);
+        put(24,-1200);put(26,300);put(28,600);put(30,0);put(32,1);
+        auto regions=af::read(tags,true);
         assert(regions.size()==1 && near(regions[0].x,.3) && near(regions[0].y,.35));
-        set(32,3);assert(af::read(d).size()==2);
-        set(32,0);assert(af::read(d).empty());
-        set(32,1);set(4,65535);assert(af::read(d).empty());
-        memset(a.AFInfoData,0,128);
-        d.idata.maker_index=LIBRAW_CAMERAMAKER_Nikon;
-        a.AFInfoData_tag=0xb7;a.AFInfoData_version=400;a.AFInfoData_length=76;
-        m.nikon.HighSpeedCropFormat=2;
-        m.nikon.SensorWidth=5408;m.nikon.SensorHeight=3608;
-        auto &c=m.nikon.SensorHighSpeedCrop;
-        c.cwidth=8280;c.cheight=5520;c.cleft=1436;c.ctop=956;
-        auto &inset=d.sizes.raw_inset_crops[0];
-        inset.cleft=inset.ctop=8;inset.cwidth=5392;inset.cheight=3592;
-        set(58,8256);set(60,5504);set(62,2569);set(64,2990);set(66,1060);set(68,608);
-        assert(af::read(d).empty());a.AFInfoData[3]=1;
-        regions=af::read(d);
-        assert(regions.size()==1 && near(regions[0].x,1137./5392) && near(regions[0].y,2034./3592));
-        for(int len=0;len<70;len++){a.AFInfoData_length=len;assert(af::read(d).empty());}
-        a.AFInfoData_length=76;a.AFInfoData_version=999;assert(af::read(d).empty());
+        put(32,3);assert(af::read(tags,true).size()==2);
+        put(32,0);assert(af::read(tags,true).empty());
+        put(32,1);put(4,65535);assert(af::read(tags,true).empty());
+        unsigned crop[]={2,8280,5520,5408,3608,1436,956},inset[]={8,8,5392,3592};
+        std::copy_n(crop,7,tags.sensorCrop);std::copy_n(inset,4,tags.inset);
+        for(int offset:{42,62}){
+            tags.af.assign(76,0);
+            std::memcpy(tags.af.data(),offset==62?"0400":"0300",4);
+            int j=0;
+            for(int v:{8256,5504,2569,2990,1060,608}){put(offset+j,v);j+=2;}
+            assert(af::read(tags).empty());
+            tags.af[7]=1;
+            regions=af::read(tags);
+            assert(regions.size()==1 && near(regions[0].x,1137./5392) && near(regions[0].y,2034./3592));
+            tags.af[1]='9';assert(af::read(tags).empty());
+            tags.af[1]=offset==62?'4':'3';
+            for(int n=offset+11;n>=9;n--){tags.af.resize(n);assert(af::read(tags).empty());}
+        }
     }
-    puts("PASS camera focus flags, DX crop, rotation, multi-area bitsets, endian handling and malformed records");
+    puts("PASS Sony rotations, Canon masks, Nikon DX crop, endian handling and malformed AF records");
 }

@@ -27,12 +27,12 @@ struct AboutRawLens: View {
                 GridRow {
                     Text("RAW 解码器").foregroundStyle(.secondary)
                     Text(RLBanyanName as String).font(.system(size:15,weight:.medium)).textSelection(.enabled)
-                        .help("单张照片的「解码器」一栏显示实际使用的路径。不支持的布局自动使用兼容解码。")
+                        .help("单张照片的「解码器」一栏显示实际使用的解码方式。")
                 }
                 GridRow {
                     Text("RAW 显影").foregroundStyle(.secondary)
                     Text(RLAlderName as String).font(.system(size:15,weight:.medium)).textSelection(.enabled)
-                        .help("支持的 Bayer RAW 使用 Metal，保留 CPU 和系统 RAW 路径")
+                        .help("使用 Metal 显影，支持的相机也可选系统 RAW 解码。")
                 }
             }.font(.system(size:13))
             Divider().padding(.vertical,20)
@@ -41,7 +41,8 @@ struct AboutRawLens: View {
                 Spacer()
                 Button("许可与声明 · GPL-3.0"){
                     if let dir=Bundle.main.resourceURL {
-                        let files=["COPYRIGHT","UPSTREAM","LICENSE","LICENSE.LGPL","LICENSE.CDDL","LICENSE.X3F","LICENSE.libjpeg-turbo.md","README.ijg","THIRD_PARTY.md"].map {dir.appendingPathComponent($0)}
+                        let files=["LICENSE","THIRD_PARTY.md"].map {dir.appendingPathComponent($0)}
+                            .filter{FileManager.default.fileExists(atPath:$0.path)}
                         NSWorkspace.shared.activateFileViewerSelecting(files)
                     }
                 }.buttonStyle(.plain).help("在访达中查看开源许可和第三方声明")

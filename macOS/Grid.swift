@@ -4,8 +4,35 @@ import SwiftUI
 struct FolderGrid:View {
     @ObservedObject var s:Session
     var body:some View {
-        GridBridge(session:s).background(base)
-            .overlay{if s.list.isEmpty {Text(s.scanning ? "正在读取评分…":"没有符合条件的照片").foregroundStyle(.secondary)}}
+        VStack(spacing:0) {
+            GridBridge(session:s).background(base)
+                .overlay{if s.list.isEmpty {Text(s.scanning ? "正在读取评分…":"没有符合条件的照片").foregroundStyle(.secondary)}}
+            Divider()
+            HStack(spacing:12) {
+                Image(systemName:"square.dashed.inset.filled").foregroundStyle(.secondary)
+                VStack(alignment:.leading,spacing:3) {
+                    Text(s.url?.lastPathComponent ?? "未选中照片")
+                        .font(.system(size:13,weight:.semibold)).lineLimit(1).truncationMode(.middle)
+                    Text("点按文件名选中，点按照片打开").font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }.help(s.url?.path ?? "")
+                Spacer(minLength:4)
+                Button(role:.destructive) {
+                    s.trash(bulk:false)
+                } label: {
+                    Label("删除图片…",systemImage:"trash")
+                }.disabled(s.busy || s.url==nil)
+                    .help("将网格选中的照片移到废纸篓  ⌫")
+                Divider().frame(height:21)
+                Button(role:.destructive) {
+                    s.trash(bulk:true)
+                } label: {
+                    Text("清理未保留的 \(s.bulkType)（\(s.bulkCount) 张）…").monospacedDigit()
+                }.disabled(!s.canClean)
+                    .help(s.filter != .all ? "切换到全部照片后可清理":s.scanning ? "等待读取文件评分":"仅处理当前格式组中未标记保留的照片，需再次确认")
+            }.buttonStyle(.borderedProminent).tint(Color(nsColor:.systemRed)).controlSize(.regular).padding(.horizontal,18)
+                .frame(height:60).background(.thinMaterial)
+        }
     }
 }
 
@@ -25,6 +52,7 @@ private final class GridScroll:NSScrollView {
     private var layoutInfo:GridLayout?
     private var cells=[Int:GridTile](),pool=[GridTile]()
     private var showing=0..<0,revision = -1,lastSize=0
+    private var selected:Int?
     private var settled:Timer?,tick:Timer?
     private var warming:BlockOperation?
     private var stopped=false
@@ -50,6 +78,8 @@ private final class GridScroll:NSScrollView {
         let info=GridLayout(width:contentView.bounds.width,minimum:s.tileSize,count:s.list.count)
         let center=layoutInfo==nil || lastSize != s.tileSize
         let changed=revision != s.listRevision
+        let follow=selected != s.index
+        selected=s.index
         if layoutInfo != info || changed || center {
             revision=s.listRevision;layoutInfo=info;lastSize=s.tileSize
             canvas.setFrameSize(NSSize(width:info.width,height:info.height))
@@ -60,6 +90,7 @@ private final class GridScroll:NSScrollView {
             reflectScrolledClipView(contentView)
             updateRows(force:true)
         }else{
+            if follow,s.url != nil {canvas.scrollToVisible(info.frame(s.index))}
             for cell in cells.values {cell.updateMark()}
         }
         if !s.opts.prefetch || s.busy {warming?.cancel();warming=nil}
@@ -78,6 +109,9 @@ private final class GridScroll:NSScrollView {
         let viewport=contentView.bounds,visible=info.range(viewport)
         guard force || visible != showing else{return}
         showing=visible
+        // Stop warming the old location as soon as the grid moves. Otherwise
+        // it competes with visible rows for bandwidth on removable storage.
+        warming?.cancel();warming=nil
         let active=info.range(viewport,extra:1)
         for (i,cell) in cells where !active.contains(i) || cell.url != s.list[i] {
             cell.recycle();pool.append(cell);cells[i]=nil
@@ -103,16 +137,18 @@ private final class GridScroll:NSScrollView {
         guard !stopped,s.grid,!s.busy,revision==s.listRevision else{return}
         for i in showing {cells[i]?.refine()}
         // Only speculate on cheap camera JPEGs, one low priority reader.
-        // Capped at one cache budget so large folders don't evict themselves.
+        // One nearby window per dwell. Do not wrap to the other end of a card.
         guard warming==nil,s.opts.prefetch,s.pipe.gridImages.totalCostLimit>32*1024*1024 else{return}
         let images=s.pipe.gridImages,files=s.list
         guard !files.isEmpty else{return}
         let start=showing.upperBound,op=BlockOperation()
+        let stop=min(files.count,start+max(24,min(192,showing.count*3)))
+        guard stop>start else{return}
         op.qualityOfService = .utility;op.queuePriority = .veryLow
         op.addExecutionBlock { [weak op] in
-            for step in 0..<min(1300,files.count) {
+            for step in start..<stop {
                 guard op?.isCancelled==false,images.totalCostLimit>32*1024*1024 else{return}
-                let file=files[(start+step)%files.count]
+                let file=files[step]
                 guard file.pathExtension.lowercased()=="arw",images.object(forKey:file as NSURL)==nil else{continue}
                 autoreleasepool {
                     if let cg=gridPreview(file,speculative:true),op?.isCancelled==false {
@@ -228,6 +264,10 @@ private final class GridTile:NSButton {
     override func mouseDown(with event:NSEvent){
         let pt=convert(event.locationInWindow,from:nil)
         guard !s.busy else{return}
+        if event.modifierFlags.contains(.command) || (pt.y>=imageRect.maxY && pt.y<bounds.height-24) {
+            if let url {s.selectGridTile(url)}
+            return
+        }
         if keepRect.contains(pt){toggleKeep();return}
         if pt.y>=bounds.height-24 {
             let x=pt.x-bounds.midX+50
@@ -242,6 +282,11 @@ private final class GridTile:NSButton {
     @objc private func clearStars(){rate(0)}
     @objc private func restore(){if let url{s.restoreRating(url)}}
     @objc private func photoshop(){if let url{s.openPhotoshop(url)}}
+    @objc private func deleteImage(_ action:NSMenuItem){
+        // Capture the menu's file, never the URL of a recycled cell.
+        guard let target=action.representedObject as? URL else{return}
+        s.trash(bulk:false,photo:target)
+    }
     override func menu(for event:NSEvent)->NSMenu? {
         guard let url,!s.busy else{return nil}
         let m=NSMenu();m.autoenablesItems=false
@@ -254,6 +299,10 @@ private final class GridTile:NSButton {
         add("清除评分",#selector(clearStars))
         add("恢复文件评分",#selector(restore),s.marks.overridden(url))
         add(mark.keep ? "取消保留":"保留",#selector(toggleKeep))
+        m.addItem(.separator())
+        add("删除图片…",#selector(deleteImage(_:)))
+        m.items.last?.representedObject=url
+        m.items.last?.attributedTitle=NSAttributedString(string:"删除图片…",attributes:[.foregroundColor:NSColor.systemRed])
         return m
     }
 }

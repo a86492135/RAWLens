@@ -64,15 +64,35 @@ import ImageIO
         precondition(Options.evNumber(-0.0)=="0.00" && Options.evNumber(0.6)=="+0.60")
         precondition(opts.evPresets.filter{$0==0}.count==1 && Set(opts.evPresets).count==opts.evPresets.count)
         let afterSave=try JSONDecoder().decode(Options.self,from:JSONEncoder().encode(opts))
-        precondition(afterSave.ev==0)
+        precondition(afterSave.ev==0 && afterSave.settings.tone==2 && afterSave.settings.metal)
+        precondition(afterSave.settings.sharpenAmount==65)
+        var alternate=opts
+        alternate.sharpenAmount=99
+        let restored=try JSONDecoder().decode(Options.self,from:JSONEncoder().encode(alternate))
+        precondition(restored.settings.sharpenAmount==99 && !opts.canReExpose(as:restored))
+        alternate.sharpenAmount=0
+        precondition(!alternate.settings.sharpen && alternate.settings.sharpenAmount==0)
+        alternate.sharpen.toggle()
+        precondition(alternate.settings.sharpenAmount==99)
+        alternate.sharpenAmount=1000
+        precondition(alternate.settings.sharpenAmount==120)
+        alternate.sharpenAmount=65
+        alternate.prefetch.toggle();alternate.histogram.toggle();alternate.key="m"
+        precondition(opts.rendersLike(alternate))
+        alternate.ev=0.4
+        precondition(!opts.rendersLike(alternate) && opts.canReExpose(as:alternate))
+        print("PASS Alder at neutral exposure, adjustable sharpening, bounds and render-cache matching")
         let defaults=try JSONEncoder().encode(opts)
         var legacy=try JSONSerialization.jsonObject(with:defaults) as! [String:Any]
         precondition(legacy["useEngine3"] == nil && opts.settings.engine3)
         precondition(opts.settings.sharpen)
         legacy["useEngine3"]=false
+        legacy["metal"]=false
+        legacy["demosaic"]=false
         legacy["sharpen"]=false
         let recovered=try JSONDecoder().decode(Options.self,from:JSONSerialization.data(withJSONObject:legacy))
         precondition(recovered.settings.engine3 && !recovered.settings.sharpen)
+        precondition(recovered.settings.metal && recovered.settings.demosaic && recovered.settings.tone==2)
         precondition(!opts.canReExpose(as:recovered))
         legacy["sharpen"]=true
         for thirds in -3...3 {
@@ -153,6 +173,17 @@ import ImageIO
             complete.insert(url)
         }
         waitFor{complete.count==4}
+        let cached=pipe.ready(files[0],options:Options())!
+        var adjusted=Options()
+        adjusted.ev=0.15
+        pipe.clear(resetThumbs:false,retainForExposure:true)
+        precondition(pipe.ready(files[0],options:adjusted)==nil)
+        precondition(pipe.ready(files[0],options:Options())===cached)
+        pipe.cache.removeAllObjects()
+        var reused=false
+        pipe.load([files[0]],options:Options(),source:cached){_,photo in reused = photo===cached}
+        waitFor{reused}
+        print("PASS EV cache isolation and active-frame reuse after eviction")
         pipe.clear()
         let missing=dir.appendingPathComponent("not-present.nef")
         pipe.load([missing,files[0]],options:Options()){url,photo in

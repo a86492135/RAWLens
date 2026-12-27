@@ -1,6 +1,6 @@
 // RawLens macOS • GPL-3.0-only
 // Pass one known native lossless Sony ARW. All mutations are in memory.
-#include "../ParallelRaw.h"
+#include "../SonyARW.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,55 +18,63 @@ void require(bool ok, const char *why) {
     }
 }
 
-std::unique_ptr<ParallelRaw> openSample(const Bytes& bytes, bool compat) {
-    if (compat) require(!setenv("RAWLENS_SONY_COMPAT", "1", 1), "set compatibility mode");
-    else require(!unsetenv("RAWLENS_SONY_COMPAT"), "clear compatibility mode");
-    auto raw = std::make_unique<ParallelRaw>();
-    require(raw->open_buffer(bytes.data(), bytes.size()) == LIBRAW_SUCCESS, "open in-memory ARW");
-    require(!std::strcmp(raw->unpack_function_name(), "sony_ljpeg_load_raw()"), "expected Sony lossless ARW");
-    return raw;
-}
-
-void reject(const Bytes& bytes) {
-    for (bool compat : {false,true}) {
-        auto raw = openSample(bytes, compat);
-        require(raw->unpack() == LIBRAW_IO_ERROR, "damaged tile did not return an I/O error");
-        require(!raw->usedSonyDecoder() && !raw->imgdata.rawdata.raw_image, "partial image published");
+// Fixture intentionally locates the tile table independently of the reader.
+size_t field(const Bytes &bytes,size_t pos,uint16_t tag){
+    require(pos<=bytes.size()-2,"missing IFD");
+    const unsigned n=rlsony::le16(bytes.data()+pos);
+    pos+=2;
+    require(n && n<512 && n<=(bytes.size()-pos)/12,"invalid IFD");
+    for(unsigned i=0;i<n;i++,pos+=12){
+        const auto *entry=bytes.data()+pos;
+        if(rlsony::le16(entry)==tag)return rlsony::le32(entry+8);
     }
+    require(false,"missing tag");
+    return 0;
 }
 }
 
 int main(int argc, char **argv) {
     require(argc == 2, "provide one native-compatible lossless ARW path");
-    require(!unsetenv("RAWLENS_SONY_SERIAL") && !unsetenv("RAWLENS_SONY_LEGACY"), "clear decoder overrides");
     std::ifstream file(argv[1], std::ios::binary | std::ios::ate);
     const std::streamoff length = file.tellg();
-    require(length > 0 && length <= UINT32_MAX, "invalid file size");
+    require(length >= 8 && length <= 512*1024*1024, "invalid file size");
     Bytes bytes(static_cast<size_t>(length));
     file.seekg(0);
     require(bool(file.read(reinterpret_cast<char*>(bytes.data()), length)), "read sample");
     file.close();
 
-    size_t last;
+    require(rlsony::le32(bytes.data())==0x002a4949,"expected little-endian ARW");
+    const auto sub=field(bytes,rlsony::le32(bytes.data()+4),330);
+    const auto table=field(bytes,sub,324);
+    const unsigned w=field(bytes,sub,256),h=field(bytes,sub,257);
+    auto direct=[&](uint64_t pos,void *ptr,size_t n){
+        if(pos>bytes.size() || n>bytes.size()-pos)return false;
+        std::memcpy(ptr,bytes.data()+pos,n);
+        return true;
+    };
+    std::vector<rlsony::Tile> tiles;
+    require(rlsony::directory(direct,bytes.size(),w,h,table,tiles),"invalid layout");
+    auto image=std::make_unique<uint16_t[]>(size_t(w)*h);
+    auto reject=[&]{
+        auto go=[](size_t,size_t){return false;};
+        auto result=rlsony::decode(direct,go,bytes.size(),table,image.get(),w,h);
+        require(result==rlsony::Result::unsupported,"invalid image was accepted");
+        require(rlsony::decode<true>(direct,go,bytes.size(),table,image.get(),w,h)==result,
+                "invalid image was accepted by parallel reader");
+    };
+    size_t last=tiles.back().offset;
     {
-        auto native = openSample(bytes, false);
-        const auto table = native->get_internal_data_pointer()->unpacker_data.data_offset;
-        require(!native->unpack() && native->usedSonyDecoder(), "native control");
-        auto compat = openSample(bytes, true);
-        require(!compat->unpack() && !compat->usedSonyDecoder(), "compatibility control");
-        const auto& a = native->imgdata;
-        const auto& b = compat->imgdata;
-        const auto w = a.sizes.raw_width, h = a.sizes.raw_height;
-        require(w == b.sizes.raw_width && h == b.sizes.raw_height &&
-                a.sizes.raw_pitch == 2u*w && b.sizes.raw_pitch == 2u*w &&
-                a.rawdata.raw_image && b.rawdata.raw_image &&
-                !std::memcmp(a.rawdata.raw_image, b.rawdata.raw_image, size_t(2)*w*h),
-                "valid controls disagree");
+        // Force every tile through the single-lane reader as reference.
+        auto serial=std::make_unique<uint16_t[]>(size_t(w)*h);
+        for(auto t:tiles){
+            size_t p=size_t(t.index/(w/512))*512*w+(t.index%(w/512))*512;
+            require(rlsony::decodeTile(bytes.data()+t.offset,t.length,serial.get()+p,w),"serial tile failed");
+        }
 
         // Drive the producer directly. Only the calling thread may advance
         // the stream; a completed return is a barrier on all pending writes.
         const auto caller=std::this_thread::get_id();
-        auto dst=b.rawdata.raw_image;
+        auto dst=image.get();
         const auto bytesOut=size_t(w)*h*sizeof(*dst);
         using Status=rlsony::Result;
         for(int mode=0;mode<4;mode++){
@@ -92,7 +100,7 @@ int main(int argc, char **argv) {
             std::memset(dst,0xff,bytesOut);
             const auto result=rlsony::decode(read,stop,bytes.size(),table,dst,w,h);
             if(mode==0){
-                require(result==Status::complete && !std::memcmp(a.rawdata.raw_image,dst,bytesOut),
+                require(result==Status::complete && !std::memcmp(serial.get(),dst,bytesOut),
                         "streamed and serial pixels differ");
             } else if(transfers>=17) {
                 require(transfers==17 && result==(mode==2?Status::cancelled:Status::unsupported),
@@ -101,21 +109,60 @@ int main(int argc, char **argv) {
         }
         puts("PASS streamed ARW ordered input, complete output, interrupted reads and cancellation");
 
-        // Read the last *logical* offset directly from the TIFF table, so
-        // the serial retry has to process the preceding tiles successfully.
-        const size_t count = (w/512u)*(h/512u);
-        require(count >= 4 && table > 0 && uint64_t(table)+4*count <= bytes.size(), "invalid tile table");
-        const auto *p = bytes.data()+table+4*(count-1);
-        last = size_t(p[0]) | size_t(p[1])<<8 | size_t(p[2])<<16 | size_t(p[3])<<24;
+        // Match the positional reader used in the app, including
+        // cancellation and a read failure with other tasks in flight.
+        for(int mode=0;mode<4;++mode){
+            std::atomic<unsigned> attempts{0};
+            auto read=[&](uint64_t pos,void *ptr,size_t n){
+                require(n<=2*1024*1024,"excessive positional read");
+                if(n>=32768 && attempts.fetch_add(1)==0){
+                    if(mode==1)return false;
+                    if(mode==3)throw std::bad_alloc();
+                }
+                return direct(pos,ptr,n);
+            };
+            auto stop=[&](size_t start,size_t n){
+                require(start<n,"invalid tile range");
+                return mode==2 && start==0;
+            };
+            std::memset(dst,0xff,bytesOut);
+            auto result=rlsony::decode<true>(read,stop,bytes.size(),table,dst,w,h);
+            if(mode==0)require(result==Status::complete && !std::memcmp(serial.get(),dst,bytesOut),
+                               "positional and serial pixels differ");
+            else require(result==(mode==2?Status::cancelled:Status::unsupported),
+                         "incorrect positional reader error status");
+        }
+        // Cancel while reading the last range. No further worker may
+        // acquire a job, so checking only the start of the next range
+        // would miss this cancellation. The last tile must remain unwritten.
+        std::atomic<bool> late{false};
+        auto stopAfterRead=[&](size_t,size_t){return late.load();};
+        auto get=[&](uint64_t pos,void *ptr,size_t n){
+            if(!direct(pos,ptr,n))return false;
+            if(pos<=last && n>last-pos)late.store(true);
+            return true;
+        };
+        std::memset(dst,0xff,bytesOut);
+        const auto finalStatus=rlsony::decode<true>(get,stopAfterRead,bytes.size(),table,dst,w,h);
+        auto i=tiles.back().index;
+        size_t start=size_t(i/(w/512))*512*w+(i%(w/512))*512;
+        require(finalStatus==Status::cancelled && dst[start]==65535,
+                "post-read cancellation lost at the last tile");
+        puts("PASS positional ARW exact pixels, interrupted reads and late cancellation");
+
+        // Damage the last physical tile so pending tasks must finish
+        // before the caller is allowed to reuse or release its storage.
         require(last+9 <= bytes.size() && bytes[last] == 255 && bytes[last+1] == 216 &&
                 bytes[last+7] == 1 && !bytes[last+8], "unexpected final tile header");
     }
 
-    bytes[last+1] = 0; // Missing SOI, ljpeg_start must fail.
-    reject(bytes);
+    bytes[last+1] = 0; // Missing SOI.
+    reject();
     bytes[last+1] = 216;
     bytes[last+7] = 0;
     bytes[last+8] = 255; // Valid SOF3 marker but only 255 of 256 row pairs.
-    reject(bytes);
-    puts("PASS native/compatibility Sony ARW controls and damaged final tile rejection");
+    reject();
+    bytes.resize(last);
+    reject();
+    puts("PASS serial and parallel Sony ARW, damaged final tile and truncation rejection");
 }

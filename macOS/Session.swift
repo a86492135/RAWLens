@@ -166,9 +166,13 @@ final class Session:ObservableObject {
     }
     private func resumeViewer(_ n:Int){
         lastMove=0
-        if n==index,let url,current?.url==url,current?.rendered==opts,current?.image != nil {
+        if n==index,let url,current?.url==url,current?.rendered.rendersLike(opts)==true,current?.image != nil {
             if opts.prefetch && current?.previewOnly==false {requestPhotos(url);prepareWindow()}
         }else{select(n)}
+    }
+    func selectGridTile(_ item:URL){
+        guard grid,!busy,item != url,let n=list.firstIndex(of:item) else{return}
+        select(n)
     }
     func openTile(_ item:URL){
         guard grid,!busy,let n=list.firstIndex(of:item) else{return}
@@ -294,15 +298,17 @@ final class Session:ObservableObject {
                 if list.indices.contains(i){urls.append(list[i])}
             }
         }
-        pipe.load(urls,options:opts,source:source) { [weak self] key,result in
+        pipe.load(urls,options:opts,source:source ?? current) { [weak self] key,result in
             guard let self,key==self.url else{return}
             self.pipe.finished(key)
             if self.adjusting {
                 self.adjusting=false
                 if result.image==nil || result.previewOnly {
                     self.toast("本次显影失败  已保留上次画面")
-                    if let previous=self.current?.rendered,previous.canReExpose(as:self.opts) {
-                        self.opts.ev=previous.ev;self.opts.save()
+                    if var previous=self.current?.rendered {
+                        previous.histogram=self.opts.histogram;previous.prefetch=self.opts.prefetch
+                        previous.key=self.opts.key
+                        self.opts=previous;previous.save()
                     }
                     return
                 }
@@ -316,7 +322,7 @@ final class Session:ObservableObject {
     }
     private func refresh(){
         cancelRedraw()
-        pipe.clear(resetThumbs:false)
+        pipe.clear(resetThumbs:false,retainForExposure:current?.rendered.canReExpose(as:opts)==true)
         guard let url,let current,current.url==url,current.image != nil else {select(index);return}
         // Retain both the canvas and the inspector until a complete replacement
         // exists. Never reset zoom or let obsolete work update a different photo.
@@ -328,7 +334,7 @@ final class Session:ObservableObject {
             self.requestPhotos(url,source:self.current,neighbours:false)
             DispatchQueue.main.asyncAfter(deadline:.now()+0.23){ [weak self] in
                 guard let self,self.token==id,self.url==url,self.opts.prefetch,
-                      self.adjusting || self.current?.rendered.ev==self.opts.ev else{return}
+                      self.adjusting || self.current?.rendered.rendersLike(self.opts)==true else{return}
                 self.requestPhotos(url)
             }
         }
@@ -348,35 +354,39 @@ final class Session:ObservableObject {
             return
         }
         let url=list[target],key=url as NSURL
-        let hit=pipe.cache.object(forKey:key)
+        let hit=pipe.ready(url,options:opts)
         var preview:CGImage?
         if let hit {frameCost=hit.cost}
         else {
             preview=pipe.cachedPreview(url) ?? pipe.small.object(forKey:key)?.cgImage(forProposedRect:nil,context:nil,hints:nil)
+                ?? pipe.gridImages.object(forKey:key)
         }
         selection=Selection(index:target,current:hit,quick:preview)
         if let hit {prepareExposureIfIdle(hit)}
         let now=ProcessInfo.processInfo.systemUptime
-        let rapid=now-lastMove<0.155
+        let interval=now-lastMove
+        let rapid=interval<0.155
         lastMove=now
         readSelected(url)
         // Instant hits and already running prefetches can be promoted. Avoid
         // unpacking every intervening 50 MP frame while a key is held down.
-        if rapid {
+        // Launch immediately at ordinary wheel or repeated key cadence.
+        // During a fast scrub, collapse intermediate 50 MP requests instead.
+        if interval<0.075 {
             pipe.cancelExcept(url)
             let task=DispatchWorkItem { [weak self] in
                 guard let self,self.token==id,!self.grid,self.url==url else{return}
                 self.requestPhotos(url)
             }
             redraw=task
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.075,execute:task)
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.062,execute:task)
         }else{requestPhotos(url)}
         prepareWindow(rapid:rapid)
     }
     private func prepareWindow(rapid:Bool=false){
         let id=token
         pipe.planPreviews(list,index:index,direction:direction,rapid:rapid,enabled:opts.prefetch,
-                          needsImage:current==nil){ [weak self] preview in
+                          needsImage:current==nil,options:opts){ [weak self] preview in
             guard let self,self.token==id,self.current==nil,!self.grid else{return}
             if self.quick !== preview {self.selection.quick=preview}
         }
@@ -456,12 +466,8 @@ final class Session:ObservableObject {
     }
     func change(_ modify:(inout Options)->Void){
         var o=opts;modify(&o)
-        if !o.demosaic {o.lock=0}
-        var decodedWith=opts
-        decodedWith.histogram=o.histogram
-        decodedWith.prefetch=o.prefetch
-        decodedWith.key=o.key
-        let reload=decodedWith != o && folder != nil
+        guard o != opts else{return}
+        let reload = !opts.rendersLike(o) && folder != nil
         let refreshPrefetch=opts.prefetch != o.prefetch
         o.save();opts=o
         if reload && grid {pipe.clear(resetThumbs:false);selection=Selection(index:index)}
@@ -470,27 +476,60 @@ final class Session:ObservableObject {
     }
     func lockGain(){
         if opts.lock != 0 {change{$0.lock=0};return}
-        guard let f=current,f.image != nil,f.gain>0 else {toast("请先等待 AgX 显影完成");return}
+        guard let f=current,f.image != nil,f.gain>0 else {toast("请先等待 RAW 显影完成");return}
         change{$0.lock=Int32((f.gain*1024).rounded())}
     }
-    func trash(bulk:Bool){
-        guard !busy,!grid,let url else{return}
-        if bulk && scanning {toast("请等待读取星级完成后再清理");return}
-        if bulk && (filter != .all || marks.failure != nil) {toast("请先切换到全部照片并确认标记可读");return}
-        let targets=bulk ? all.filter{$0.isRAW==raw && !marks[$0].keep} : [url]
-        guard !targets.isEmpty else {toast("没有未保留的照片");return}
-        let rated=targets.filter{marks[$0].stars>0}.count
-        let a=NSAlert();a.alertStyle = .warning
-        a.messageText=bulk ? "将 \(targets.count) 张未保留的照片移到废纸篓？":"将「\(url.lastPathComponent)」移到废纸篓？"
-        a.informativeText=(bulk ? "\(folder?.path ?? "")\n仅 \(bulkType)，其中 \(rated) 张已评分。星级和保留标记相互独立。\n" : (mark.keep ? "这张照片已标记为保留。\n":""))+"只移动照片本身，不处理同名旁车文件。无法移到废纸篓时将跳过。"
-        let cancel=a.addButton(withTitle:"取消");cancel.keyEquivalent="\r"
-        let move=a.addButton(withTitle:"移到废纸篓");move.hasDestructiveAction=true
+    var canClean:Bool {
+        grid && !busy && url != nil && filter == .all && !scanning && marks.failure==nil && bulkCount>0
+    }
+    // Both the footer and the context menu resolve against this exact grid.
+    // A stale menu must never fall back to the current selection.
+    func trashTargets(bulk:Bool,photo:URL?=nil)->[URL] {
+        guard grid,!busy,let url else{return []}
         if bulk {
-            a.showsSuppressionButton=true
-            a.suppressionButton?.title="我已核对数量，确认清理全部未保留照片"
+            guard canClean,photo==nil else{return []}
+            return all.filter{$0.isRAW==url.isRAW && !marks[$0].keep}
         }
-        guard a.runModal() == .alertSecondButtonReturn else{return}
-        if bulk && a.suppressionButton?.state != .on {toast("未勾选确认，操作已取消");return}
+        if let photo {return list.contains(photo) ? [photo]:[]}
+        return [url]
+    }
+    // runModal runs a nested event loop. Do not let either prompt authorize
+    // a different selection, filter or set of kept files.
+    enum RemovalStep { case review, confirm }
+    func confirmedTargets(bulk:Bool,photo:URL?=nil,ask:(RemovalStep,[URL])->Bool)->[URL] {
+        let targets=trashTargets(bulk:bulk,photo:photo)
+        guard !targets.isEmpty else{return []}
+        let revision=listRevision
+        let steps:[RemovalStep]=bulk ? [.review,.confirm]:[.confirm]
+        for step in steps {
+            guard ask(step,targets) else{return []}
+            guard listRevision==revision,trashTargets(bulk:bulk,photo:photo)==targets else {
+                toast("照片列表已更改，请重新确认");return []
+            }
+        }
+        return targets
+    }
+    func trash(bulk:Bool,photo:URL?=nil){
+        let targets=confirmedTargets(bulk:bulk,photo:photo) { step,items in
+            let target=items[0],review=step == .review
+            let a=NSAlert();a.alertStyle = review ? .warning:.critical
+            if bulk {
+                let rated=items.filter{marks[$0].stars>0}.count
+                let total=all.lazy.filter{$0.isRAW==target.isRAW}.count
+                let scope=total==items.count ? "全部 \(total) 张\(bulkType)" : "\(items.count) 张未保留的\(bulkType)"
+                a.messageText=review ? "核对清理范围（1/2）":"确认将\(scope)移到废纸篓？（2/2）"
+                a.informativeText="\(folder?.path ?? "")\n将移走\(scope)，其中 \(rated) 张已评分。仅打星无法阻止清理。\n保留 \(total-items.count) 张，其他格式组和旁车文件不受影响。"
+            } else {
+                a.messageText="将「\(target.lastPathComponent)」移到废纸篓？"
+                a.informativeText=(marks[target].keep ? "这张照片已标记为保留。\n":"")+"只移动照片本身，不处理同名旁车文件。"
+            }
+            if !review {a.informativeText+="\n无法移到废纸篓时将停止处理。"}
+            let cancel=a.addButton(withTitle:"取消");cancel.keyEquivalent="\r"
+            let action=a.addButton(withTitle:review ? "继续核对":"移到废纸篓")
+            action.hasDestructiveAction = !review
+            return a.runModal() == .alertSecondButtonReturn
+        }
+        guard !targets.isEmpty else{return}
         busy=true
         DispatchQueue.global(qos:.userInitiated).async{
             var moved=Set<URL>(),failure=""
@@ -673,6 +712,8 @@ final class Session:ObservableObject {
         if busy || !e.modifierFlags.intersection([.command,.control,.option]).isEmpty {return false}
         if grid {
             if e.keyCode==53 || e.keyCode==36 { toggleGrid();return true }
+            if e.keyCode==51 || e.keyCode==117 {if !e.isARepeat {trash(bulk:false)};return true}
+            if e.keyCode==123 || e.keyCode==124 {move(e.keyCode==123 ? -1:1);return true}
             if e.charactersIgnoringModifiers=="o" {choose();return true}
             return false
         }
@@ -681,7 +722,7 @@ final class Session:ObservableObject {
         case 124,125,121:move(1)
         case 115:select(0)
         case 119:select(list.count-1)
-        case 51,117:if !e.isARepeat{trash(bulk:false)}
+        case 51,117:if !e.isARepeat,url != nil {toast("请在网格中删除照片  ⌘2")}
         default:
             let key=e.charactersIgnoringModifiers?.lowercased() ?? ""
             if e.isARepeat && !["+","=","-"].contains(key){return true}
@@ -694,11 +735,7 @@ final class Session:ObservableObject {
             case "+","=":view.step(1.25)
             case "-":view.step(0.8)
             case "s","n":change{$0.sharpen.toggle()}
-            case "d":change{$0.demosaic.toggle()}
             case "l":lockGain()
-            case "c":change{$0.embedded.toggle()}
-            case "x":change{$0.xtrans.toggle()}
-            case "p":change{$0.dcp.toggle()}
             case "i":info.toggle()
             default:return false
             }

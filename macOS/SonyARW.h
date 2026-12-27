@@ -1,8 +1,9 @@
 // RawLens for macOS • GPL-3.0-only
-// Sony lossless ARW reader. Independent of the LibRaw TIFF and JPEG readers.
+// Sony lossless ARW reader. Independent TIFF and JPEG decoding.
 // Callers supply readAt(offset,pointer,count) and a synchronous progress check.
 #pragma once
 #include "SonyLossless.h"
+#include "DecodeBuffers.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -96,21 +97,100 @@ bool directory(Read read, uint64_t size, unsigned width, unsigned height,
 }
 
 enum class Result { unsupported, cancelled, complete };
-template<typename Read,typename Stop>
+inline bool unpack(const Tile *first,const Tile *end,const uint8_t *slab,
+                   unsigned short *dst,unsigned width) {
+    const unsigned columns=width/512;
+    // Each job contains one or two contiguous compressed tiles.
+    // The final jobs remain single-tile to balance slower cores.
+    const unsigned n=unsigned(end-first);
+    const uint8_t *data[2];
+    unsigned short *out[2];
+    size_t size[2];
+    for(unsigned i=0;i<n;i++){
+        const auto& t=first[i];
+        data[i]=slab+(t.offset-first->offset);
+        size[i]=t.length;
+        out[i]=dst+size_t(t.index/columns)*512*width+(t.index%columns)*512;
+    }
+    // All lengths exceed the DHT range. Changes in compression tables
+    // within a pair require two independent decoders.
+    if(n==2 && !std::memcmp(data[0]+29,data[1]+29,31))
+        return detail::decodeLanes<2>(data,size,out,width);
+    return decodeTile(data[0],size[0],out[0],width) &&
+           (n==1 || decodeTile(data[1],size[1],out[1],width));
+}
+
+// Opt in only for a thread-safe, position-independent reader and a
+// thread-safe stop check. A stream cursor uses the ordered producer.
+template<bool concurrent=false,typename Read,typename Stop>
 Result decode(Read read, Stop stop, uint64_t size, uint64_t table,
               unsigned short *dst, unsigned width, unsigned height) {
     std::vector<Tile> tiles;
     if(!dst || !directory(read,size,width,height,table,tiles))return Result::unsupported;
-    // Only the producer touches the stream. It can keep reading while earlier
-    // slabs are being decompressed. Reuse whichever slab becomes free first:
-    // an occasional slower core must not hold up unrelated reads.
-    constexpr unsigned window=12, batch=3;
+    constexpr unsigned window=10, batch=2;
     constexpr size_t limit=16*1024*1024;
     size_t largest=0;
     for(auto &t:tiles)largest=std::max(largest,size_t(t.length));
     const size_t capacity=std::min(largest*batch,size_t(2*1024*1024));
-    const unsigned count=std::min(window,unsigned(limit/capacity));
-    std::unique_ptr<uint8_t[]> storage(new uint8_t[count*capacity]);
+    const unsigned count=std::min({window,unsigned(limit/capacity),unsigned(tiles.size())});
+    auto storage=decodeBuffers::Encoded::take(count*capacity);
+    if constexpr(concurrent) {
+        // A worker owns its input slab until dispatch_apply completes.
+        // Pull another range after each decode instead of waiting for
+        // a producer to refill it. Keep smaller jobs at the tail.
+        struct Range{const Tile *first,*end;};
+        std::vector<Range> ranges;
+        ranges.reserve(tiles.size());
+        for(auto t=tiles.data(),end=t+tiles.size();t<end;){
+            auto first=t++;
+            if(size_t(end-first)>count && t->offset==first->offset+first->length &&
+               first->length+t->length<=capacity)++t;
+            ranges.push_back({first,t});
+        }
+        std::atomic<size_t> next{0};
+        std::atomic<bool> failed{false},cancelled{false};
+        auto worker=[&](size_t i) noexcept {
+            auto data=storage.get()+i*capacity;
+            try {
+                while(!failed.load(std::memory_order_relaxed)){
+                    auto j=next.fetch_add(1,std::memory_order_relaxed);
+                    if(j>=ranges.size())break;
+                    auto range=ranges[j];
+                    auto last=range.end-1;
+                    if(stop(range.first-tiles.data(),tiles.size())){
+                        failed.store(true);
+                        cancelled.store(true);
+                        break;
+                    }
+                    if(!read(range.first->offset,data,last->offset-range.first->offset+last->length)){
+                        failed.store(true);
+                        break;
+                    }
+                    // A card read may have outlived the selection. Recheck
+                    // cancellation before spending CPU on up to two tiles,
+                    // including the last range where there is no next job.
+                    if(failed.load(std::memory_order_relaxed))break;
+                    if(stop(range.first-tiles.data(),tiles.size())){
+                        cancelled.store(true);
+                        failed.store(true);
+                        break;
+                    }
+                    if(!unpack(range.first,range.end,data,dst,width)){
+                        failed.store(true);
+                        break;
+                    }
+                }
+            }catch(...){failed.store(true);}
+        };
+        dispatch_apply_f(count,DISPATCH_APPLY_AUTO,&worker,[](void *p,size_t i) {
+            (*static_cast<decltype(worker)*>(p))(i);
+        });
+        if(cancelled)return Result::cancelled;
+        return failed.load()?Result::unsupported:Result::complete;
+    }
+    // Only the producer touches the stream. It can keep reading while earlier
+    // slabs are being decompressed. Reuse whichever slab becomes free first:
+    // an occasional slower core must not hold up unrelated reads.
     struct Job {
         const Tile *first,*end;
         uint8_t *data;
@@ -148,7 +228,7 @@ Result decode(Read read, Stop stop, uint64_t size, uint64_t table,
             available.fetch_and(~mask,std::memory_order_acquire);
             const size_t first=next++;
             uint64_t start=tiles[first].offset,end=start+tiles[first].length;
-            const size_t quota=(tiles.size()-first<=count*2)?1:batch;
+            const size_t quota=(tiles.size()-first<=count)?1:batch;
             while(next<tiles.size() && next-first<quota && tiles[next].offset==end &&
                   end-start+tiles[next].length<=capacity)end+=tiles[next++].length;
             auto data=storage.get()+slot*capacity;
@@ -157,15 +237,8 @@ Result decode(Read read, Stop stop, uint64_t size, uint64_t table,
             j={tiles.data()+first,tiles.data()+next,data,dst,width,mask,&failed,&available,ready};
             dispatch_group_async_f(group,queue,&j,[](void* ctx) noexcept {
                 const auto job=*static_cast<Job*>(ctx);
-                const unsigned columns=job.width/512;
-                for(auto t=job.first;t<job.end;t++){
-                    if(job.failed->load(std::memory_order_relaxed))break;
-                    auto pixels=job.dst+size_t(t->index/columns)*512*job.width+(t->index%columns)*512;
-                    if(!decodeTile(job.data+(t->offset-job.first->offset),t->length,pixels,job.width)){
-                        job.failed->store(true);
-                        break;
-                    }
-                }
+                if(!job.failed->load(std::memory_order_relaxed) &&
+                   !unpack(job.first,job.end,job.data,job.dst,job.width))job.failed->store(true);
                 job.available->fetch_or(job.mask,std::memory_order_release);
                 dispatch_semaphore_signal(job.ready);
             });
