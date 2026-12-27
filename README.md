@@ -5,11 +5,24 @@
 <p align="center"><strong>从一整张卡的连拍里，挑出合焦的那一张。</strong></p>
 <p align="center">Apple Silicon　·　macOS 13 及以上　·　Jingtian.W</p>
 <p align="center">
-  <a href="https://github.com/a86492135/RawLens-MacOS/releases/download/v3.2.0/RawLens-3.2.0-arm64.dmg"><strong>下载 3.2.0 安装镜像</strong></a>　·　
-  <a href="https://github.com/a86492135/RawLens-MacOS/releases/tag/v3.2.0">发布说明与校验值</a>　·　
-  <a href="macOS/使用说明.txt">完整使用说明</a>　·　
+  <a href="https://github.com/a86492135/RawLens-MacOS/releases/download/v3.2.0/RawLens-3.2.0-arm64.dmg"><strong>下载 3.2.0 安装镜像</strong></a>　·
+  <a href="https://github.com/a86492135/RawLens-MacOS/releases/tag/v3.2.0">发布说明与校验值</a>　·
+  <a href="macOS/使用说明.txt">完整使用说明</a>　·
   <a href="macOS/Tests/CameraCoverage.md">相机兼容性</a>
 </p>
+
+<p align="center">
+  <a href="docs/RawLens-3.2.0-Poster.png"><img src="docs/RawLens-3.2.0-Poster.png" width="470" alt="RawLens 3.2.0 雪峰海报，Sony ARW 往返显影中位 62.01 ms，ISO 3200 样片中间调彩噪降低 6.4%"></a>
+</p>
+
+| 组件 | 独立版本 | 这次更新了什么 |
+| --- | --- | --- |
+| **Banyan·榕** · RAW 解码 | **1.0.0** | 加快 Sony 无损 ARW 分块解包，保留部分 Nikon NEF 和 Canon CR3 的协同解码。 |
+| **Alder·赤杨** · RAW 显影 | **1.0.0** | 优化 Metal 线程调度、亮部色彩和暗部彩噪，捕获锐化默认值从 86 调至 50。 |
+
+两套引擎以 3.2.0 的算法为 1.0.0 基线，后续独立更新。已发布的构建 22 仍显示旧名称「RawLens 3」。新版源码在「关于 RawLens」中列出两个组件的版本，在单张照片的右栏显示实际使用的引擎。
+
+## 从存储卡开始选片
 
 ![RawLens 首页，左侧可选择照片或文件夹，右侧可直接进入存储设备和最近打开的目录](docs/RawLens-3.2.0-Home.png)
 
@@ -41,32 +54,30 @@
 
 首页和图库采用 3.2.0 的界面代码与演示数据渲染，首页使用降低透明度样式。飞机图是海报素材，座舱红框来自素材本身。图中的 PNG 计时仅代表常规图片读取。
 
-## 新版显影面板怎么看
+## 如何读懂显影面板
 
-<img src="docs/RawLens-3.2.0-Panel.png" align="right" width="268" alt="RawLens 3 显影面板，捕获锐化 50、预览曝光 0.00 EV，分项显示完整解码耗时">
+**解码器**　Banyan·榕读取原始像素。「协同」表示使用 Banyan 和 LibRaw 共同解包。以尼康 Z8 为例，部分 14 位 HE 文件能走协同路径，其他压缩方式可能显示 LibRaw。相同扩展名不保证走同一路径。
 
-**Banyan·榕** 负责读取传感器数据。右栏的「解码器」会列出实际路径，带「协同」的格式由 Banyan 与 LibRaw 共同完成。
+**显影与预览**　Alder·赤杨在 GPU 上为兼容的 Bayer RAW 完成去马赛克、降噪、锐化和色调映射。AgX 将场景亮度映射到屏幕可显示的范围，让高光逐渐变亮、减淡饱和度。按 **L** 锁定自动增益，按 **S** 切换捕获锐化。曝光补偿默认 0.00 EV。
 
-**Metal · RawLens 3** 表示这张照片正在用 GPU 显影。兼容的 Bayer RAW 默认使用 RawLens 3，已移除 2.0.19 选择器。特殊传感器或不支持的模式仍可走兼容路径。
+**总计**　包括打开、解包、显影、输出转换和其他准备时间。调曝光时显示的是重绘耗时。[查看 3.2.0 构建 22 的面板截图](docs/RawLens-3.2.0-Panel.png)
 
-**捕获锐化 50** 默认开启，按 **S** 可关闭或恢复。手动关闭过的设置会保留。亮度降噪和彩噪抑制可以分别切换。**0.00 EV** 是曝光补偿的默认值，AgX 仍会测光。
+## 航展实拍 · 与 Adobe Camera Raw 对照
 
-**总计** 包括打开、解包、显影、输出转换和其他准备时间。图中这张 ARW 在预热 Metal 后用时 101 ms。调曝光时显示的是重绘耗时。
+[![战斗机 DSC07926，RawLens 与 Adobe Camera Raw 的座舱盖、垂尾编号与翼面凝结云原像素裁切](docs/RawLens-3.2.0-ACR.png)](docs/RawLens-3.2.0-ACR.png)
 
-<br clear="all">
+**Sony α1 II · 400 mm · f/8 · 1/2000 s · ISO 400**　上方为摄影师精修成片。下方用同一份 `DSC07926.ARW` 独立显影，均为 0.00 EV，未载入精修参数。左侧为 RawLens 3.2.0 的 Metal 输出，右侧为 Adobe Camera Raw 18.7 的「Adobe 颜色」输出，未开启 AI 降噪和输出锐化。
 
-## 同一张 RAW 与 Adobe Camera Raw 对照
+点击图片查看原尺寸。两侧按局部中心对齐，各裁切 944 × 356 像素，未缩放。这张照片中，左侧座舱阴影和垂尾稍亮，右侧座舱反光点更大、白雾更亮。这里没有对两款软件做速度排名。
 
-[![RawLens 3.1.1、3.2.0 与 Adobe Camera Raw 18.7 的两组同位置裁切](docs/RawLens-3.2.0-ACR.png)](docs/RawLens-3.2.0-ACR.png)
-
-点图查看原尺寸。上组观察深色布纹和金色边缘，下组观察浅色织物和蓝色轮廓。每张原片在三列使用同一位置，第一行保留原像素，第二行用最近邻放大两倍。Adobe 列采用此前保存的 ACR 18.7「Adobe 颜色」输出，未开启 AI 降噪。
+### 另两张样片的彩噪测试
 
 | Sony α1 II 实拍 | 3.2.0 相对 3.1.1 的中间调彩噪 | 强边缘梯度变化 |
 | --- | ---: | ---: |
 | ISO 320 | −10.5% | +2.2% |
 | ISO 3200 | −6.4% | −0.6% |
 
-两版分别使用默认锐化 86 和 50。彩噪取同位置 128 个近中性平坦区域，边缘梯度也会受锐化和噪声影响。两张新版裁切比 Adobe 平均暗约 10 个 8 位亮度码值。与 Adobe 的色度差在 ISO 3200 略小、ISO 320 略大。没有用这两张照片推断所有机型的色准，也没有对 ACR 做速度排名。[测量方法和原始数值](macOS/README.md)
+每张样片比较相同的 128 个近中性平坦区域。两版的默认锐化强度也有变化，数据不能全部归因于降噪。海报的 6.4% 来自这组 ISO 3200 测试。[查看测量方法](macOS/README.md)
 
 ## 完整显影距离 100 ms 还有多远
 
@@ -80,6 +91,20 @@
 
 同一组往返测试，3.1.1 的中位耗时为 70.40 ms，P95 为 86.44 ms。新版本仍可能在首次打开或读卡时超过 100 ms。实际从含 919 张照片的外接卡打开两张 ARW，面板分别显示 142 ms 和 122 ms，其中解包占 74 ms 和 73 ms。建议将大批原片拷至本地 SSD 后再逐张检查。
 
+## 佳能与尼康 · 解包实测
+
+同一份 RAW 在 M1 Max 本地 SSD 上分别关闭和开启 Banyan，预热后交替测量各 12 次。下表仅比较解包中位耗时，不含打开、显影和显示。五份文件的传感器像素均与兼容解码逐行一致。
+
+| 实拍样片 | 兼容路径 | 默认路径 | 耗时缩短 |
+| --- | ---: | ---: | ---: |
+| Nikon Z8 · HE 系列 NEF | 56.31 ms | 20.42 ms | 63.7% |
+| Nikon Z9 · HE 系列 NEF | 53.45 ms | 19.72 ms | 63.1% |
+| Canon EOS R6 Mark II · CR3 | 54.95 ms | 45.24 ms | 17.7% |
+| Canon EOS R5 C · CR3 | 99.03 ms | 81.66 ms | 17.5% |
+| Nikon Z8 · 8280 × 5520 NEF | 575.95 ms | 575.47 ms | 两次均为 LibRaw |
+
+每行来自一张照片。最后一张 Z8 使用另一种压缩布局，尚未获得专项加速。[查看解码路径和复测方法](macOS/Tests/CameraCoverage.md)
+
 ## 相机支持与硬件
 
 - **本轮实拍**　Sony α1 II 的 14 位无损 ARW、Canon EOS R6 Mark II 的 CR3、Nikon Z8 和 Z9 的 NEF。已核对原始像素和全图显影。
@@ -87,10 +112,6 @@
 - **加速**　Banyan 并行解包 Sony 无损分块。Metal 根据设备能力分配线程，在线性空间处理色度与轮廓。预取会考虑可用内存和温度。保留 CPU 和系统 RAW 选项。使用本机兼容的 Adobe Standard DCP 可按 **P**，安装包不附带 Adobe 配置文件。
 
 ## 版本资料
-
-<p align="center">
-  <a href="docs/RawLens-3.2.0-Poster.png"><img src="docs/RawLens-3.2.0-Poster.png" alt="RawLens 3.2.0 日照金山发布海报" width="340"></a>
-</p>
 
 [发布海报](docs/RawLens-3.2.0-Poster.png)　·　[画质对照原图](docs/RawLens-3.2.0-ACR.png)　·　[构建与版本记录](macOS/README.md)　·　[回归测试](macOS/Tests/README.md)　·　[历史版本](https://github.com/a86492135/RawLens-MacOS/releases)
 
