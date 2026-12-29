@@ -1,0 +1,32 @@
+name: Windows x64
+on:
+  workflow_dispatch:
+  push:
+    paths: ['CMakeLists.txt']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [CPU, CUDA]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare Qt and CUDA
+        shell: pwsh
+        run: ./scripts/setup.ps1 -Backend ${{ matrix.backend }}
+      - name: Build, test and package
+        shell: pwsh
+        run: ./scripts/build.ps1 -Backend ${{ matrix.backend }}
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-${{ matrix.backend }}.zip
+          archive: false
+          if-no-files-found: error
