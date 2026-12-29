@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "Window.h"
+#include "AppVersion.h"
 #include "EngineVersions.h"
 #include <QtNetwork>
 namespace lens {
@@ -24,6 +25,16 @@ bool confirm(QWidget* owner,QString heading,QString reason,QString accept){
     q.exec();return q.clickedButton()==yes;
 }
 const QString releases="https://github.com/a86492135/RawLens-Windows/releases";
+QVersionNumber stableVersion(QString tag){
+    if(tag.startsWith('v'))tag.remove(0,1);
+    qsizetype end=0;
+    auto version=QVersionNumber::fromString(tag,&end);
+    if(end!=tag.size() || version.segmentCount()!=3)return {};
+    return version;
+}
+bool offersUpdate(const QVersionNumber& release,const QVersionNumber& current,bool preview){
+    return release>current || (preview && release==current);
+}
 }
 Window::Window(){
     setWindowTitle("RawLens  /  Windows");setWindowIcon(QIcon(resource("RawLens.png")));
@@ -273,16 +284,16 @@ void Window::menu(){
         r.setTransferTimeout(8000);r.setRawHeader("User-Agent","RawLens-Windows");
         auto reply=manager->get(r);
         connect(reply,&QNetworkReply::finished,this,[this,reply,manager]{
-            auto tag=QJsonDocument::fromJson(reply->readAll()).object().value("tag_name").toString().left(36);
+            auto tag=QJsonDocument::fromJson(reply->readAll()).object().value("tag_name").toString();
             manager->deleteLater();
-            if(tag.startsWith("v"))tag.remove(0,1);
-            auto v=QVersionNumber::fromString(tag);
-            QString text=v.isNull()?"未获取到正式版本。":v>QVersionNumber(3,9,0)?"发现新版 "+v.toString():"没有更新的正式版本。";
+            auto v=stableVersion(tag);
+            const bool newer=offersUpdate(v,stableVersion(RL_APP_VERSION),RL_PREVIEW_NUMBER>0);
+            QString text=v.isNull()?"未获取到正式版本。":newer?"发现正式版 "+v.toString():"没有更新的正式版本。";
             if(QMessageBox::question(this,"检查更新",text+"\n打开 GitHub 发布页？")==QMessageBox::Yes)QDesktopServices::openUrl(QUrl(releases));
         });});
     add(help,"关于 RawLens","",[this]{
         std::string name;bool gpu=alder::cudaAvailable(&name);
-        QMessageBox::about(this,"RawLens","RawLens for Windows   3.9.0  ·  Preview 1\n" RL_BANYAN_LABEL "\n" RL_ALDER_LABEL "\n\n"+
+        QMessageBox::about(this,"RawLens","RawLens for Windows   " RL_DISPLAY_VERSION "\n" RL_BANYAN_LABEL "\n" RL_ALDER_LABEL "\n\n"+
             (gpu?"CUDA   "+QString::fromStdString(name):QString("当前可用   CPU"))+"\nGPL v3   ·   Qt "+QString(qVersion()));});
     add(help,"关于 Qt","",[]{QApplication::aboutQt();});
 }
@@ -573,6 +584,12 @@ void Window::closeEvent(QCloseEvent* e){
     e->accept();
 }
 int Window::selfTest(const QString& output){
+    const auto installed=stableVersion(RL_APP_VERSION);
+    const auto stable=stableVersion("v" RL_APP_VERSION);
+    const QVersionNumber next(installed.majorVersion()+1,0,0);
+    if(installed.isNull() || stable!=installed || !stableVersion("v" RL_APP_VERSION "-preview.1").isNull()
+       || !offersUpdate(stable,installed,true) || offersUpdate(stable,installed,false)
+       || !offersUpdate(next,installed,false) || offersUpdate(installed,next,true))return 13;
     QTemporaryDir data;
     if(!data.isValid())return 2;
     auto wait=[](auto pred){

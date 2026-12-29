@@ -38,7 +38,7 @@ Home::Home(){
     for(auto b:{open,file}){b->setFixedHeight(48);b->setFont(fontAt(16,600));row->addWidget(b);}
     row->addStretch();page->addLayout(row);page->addStretch(2);
     disks=new QVBoxLayout;page->addLayout(disks);
-    auto caption=new QLabel("WINDOWS     /     3.9.0     •     BANYAN   +   ALDER");
+    auto caption=new QLabel("WINDOWS     /     "+QCoreApplication::applicationVersion()+"     •     BANYAN   +   ALDER");
     caption->setStyleSheet("color:#c4cdd5;font-size:11px;letter-spacing:1px");page->addSpacing(12);page->addWidget(caption);
     connect(switchBackground,&QPushButton::clicked,this,[this]{
         QSettings s;s.setValue("evening",!s.value("evening").toBool());refresh();

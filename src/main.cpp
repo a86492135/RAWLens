@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "Window.h"
+#include "AppVersion.h"
 int main(int argc,char** argv){
     QApplication app(argc,argv);
     auto args=app.arguments();
@@ -11,7 +12,7 @@ int main(int argc,char** argv){
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp->path());
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,temp->path());
     }
-    app.setOrganizationName("RawLens");app.setApplicationName("RawLens");app.setApplicationVersion("3.9.0");
+    app.setOrganizationName("RawLens");app.setApplicationName("RawLens");app.setApplicationVersion(RL_DISPLAY_VERSION);
     app.setStyle("Fusion");
     QFont font=app.font();
 #ifdef Q_OS_WIN
