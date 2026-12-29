@@ -143,7 +143,7 @@ Result decode(Read read,Stop stop,int64_t size,int64_t start,int64_t encodedByte
         for(unsigned i=1;i<=blocks;i++)if(!cuts[i])return Result::unsupported;
         // Interleave independent streams to hide the latency of lookups
         // whose offsets depend on the previously decoded residual.
-        constexpr unsigned lanes=4;
+        static constexpr unsigned lanes=4;
         parallel((blocks+lanes-1)/lanes,[&](unsigned k) noexcept {
             const unsigned first=lanes*k;
             const unsigned count=std::min(lanes,blocks-first);
