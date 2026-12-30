@@ -1,0 +1,65 @@
+name: Desktop
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['.github/workflows/desktop.yml']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run native decoder, catalog and update tests
+        run: |
+          test "$(uname -m)" = arm64
+          bash macOS/Tests/run.sh --native-only
+      - name: Build and verify the local test app
+        run: |
+          app="$RUNNER_TEMP/RawLens.app"
+          FAST=1 bash macOS/build.sh "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$(cat VERSION)"
+          test -s "$app/Contents/Resources/RawLens.icns"
+          codesign --verify --strict --deep "$app"
+
+  windows:
+    name: Windows x64 ${{ matrix.backend }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [CPU, CUDA]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Windows
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare Qt and the selected backend
+        run: ./scripts/setup.ps1 -Backend ${{ matrix.backend }}
+      - name: Build, test and package
+        run: ./scripts/build.ps1 -Backend ${{ matrix.backend }}
+      - name: Verify version and shared artwork
+        run: |
+          $dir = "build/${{ matrix.backend }}"
+          $version = (Get-Content -Raw ../VERSION).Trim()
+          if ((Get-Item "$dir/RawLens.exe").VersionInfo.ProductVersion -ne $version) { throw 'Version mismatch' }
+          if ((Get-FileHash "$dir/RawLens.png").Hash -ne (Get-FileHash ../docs/RawLens.png).Hash) { throw 'PNG mismatch' }
+          $ico = [IO.File]::ReadAllBytes((Resolve-Path "$dir/RawLens.ico").Path)
+          if ([BitConverter]::ToUInt16($ico, 4) -ne 10) { throw 'Missing ICO sizes' }
+      - uses: actions/upload-artifact@v7
+        with:
+          path: Windows/dist/*-${{ matrix.backend }}.zip
+          archive: false
+          if-no-files-found: error
