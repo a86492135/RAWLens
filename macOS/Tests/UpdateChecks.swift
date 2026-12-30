@@ -22,6 +22,21 @@ import Foundation
         let metadata = try release()
         guard let update = try MacUpdate.parse(metadata, current: "2.0.9") else { fatalError() }
         precondition(update.version == "2.0.10" && update.name == name && update.notes == "• 下载 新版\n\n• 第二项")
+        // One product release lists the DMG alongside both Windows builds.
+        let dmg: [String:Any] = ["name":name, "state":"uploaded", "size":3,
+                                 "digest":hash, "browser_download_url":address]
+        let windows = ["CPU", "CUDA"].map { backend -> [String:Any] in
+            let zip = "RawLens-2.0.10-preview.1-Windows-x64-\(backend).zip"
+            return ["name":zip, "state":"uploaded", "size":3, "digest":hash,
+                    "browser_download_url":address.replacingOccurrences(of:name,with:zip)]
+        }
+        rejects(try release(["assets":windows]))
+        for index in 0...windows.count {
+            var assets = windows
+            assets.insert(dmg, at:index)
+            let mixed = try MacUpdate.parse(release(["assets":assets]), current:"2.0.9")
+            precondition(mixed?.name == name && mixed?.digest == update.digest)
+        }
         for local in ["2.0.10","2.0.11","2.1.0","3.0.0"] {
             let result = try MacUpdate.parse(metadata, current: local)
             precondition(result == nil)

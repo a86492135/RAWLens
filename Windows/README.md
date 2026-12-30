@@ -1,7 +1,7 @@
 <p align="center"><img src="../docs/RawLens.png" width="84" alt="RawLens 蓝绿色光圈图标"></p>
 <h1 align="center">RawLens for Windows</h1>
 <p align="center">3.9.0 Preview 1　·　Windows x64　·　Banyan·榕 1.7.0　·　Alder·赤杨 1.7.0</p>
-<p align="center"><a href="https://github.com/a86492135/RAWLens/releases">预览版下载</a>　·　<a href="https://github.com/a86492135/RAWLens/actions">构建与测试</a>　·　<a href="https://github.com/a86492135/RAWLens">macOS 版</a></p>
+<p align="center"><a href="https://github.com/a86492135/RAWLens/releases/tag/v3.9.0">下载 3.9.0 预览版</a>　·　<a href="https://github.com/a86492135/RAWLens/actions">构建与测试</a>　·　<a href="https://github.com/a86492135/RAWLens">桌面版首页</a></p>
 
 从连拍中找到合焦的照片，标记保留，再把选中的原片复制到指定目录。程序按文件夹工作，无需把整张存储卡导入图库。
 

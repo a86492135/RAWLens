@@ -91,7 +91,14 @@ foreach ($flavor in @('CPU', 'CUDA')) {
         if (!$app.WaitForExit(90000)) { $app.Kill(); throw 'Staged app test timed out.' }
         if ($app.ExitCode -ne 0) { throw "Staged app test failed: $($app.ExitCode)" }
     } finally { $env:PATH = $savedPath }
-    $package = "$root\dist\RawLens-$version-Windows-x64-$flavor.zip"
+    # Windows previews share the Mac release tag. Keep the preview in the ZIP name.
+    $info = (Get-Item "$stage\RawLens.exe").VersionInfo
+    $preview = $info.FilePrivatePart
+    if ($info.ProductVersion -ne $version -or $info.IsPreRelease -ne ($preview -gt 0)) {
+        throw 'Inconsistent Windows version or preview flag'
+    }
+    $packageVersion = if ($preview -gt 0) { "$version-preview.$preview" } else { $version }
+    $package = "$root\dist\RawLens-$packageVersion-Windows-x64-$flavor.zip"
     Compress-Archive -Path "$stage\*" -DestinationPath $package -Force
     Get-FileHash $package
 }

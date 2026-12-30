@@ -1,18 +1,57 @@
-<p align="center"><img src="docs/RawLens.png" width="100" alt="RawLens 白底光圈与星标"></p>
+<!-- RAWLens showcase: keep this section and its artwork across releases. -->
+<p align="center"><img src="docs/RawLens.png" width="88" alt="RAWLens 白底光圈星标图标"></p>
 <h1 align="center">RAWLens</h1>
-<p align="center">在 Mac 和 Windows 上浏览 RAW、核对焦点、标记星级并拷贝选中的照片。</p>
-<p align="center"><a href="https://github.com/a86492135/RAWLens/actions/workflows/desktop.yml"><img alt="构建与测试" src="https://github.com/a86492135/RAWLens/actions/workflows/desktop.yml/badge.svg"></a></p>
+<p align="center"><strong>从一整张卡的连拍里，挑出合焦的那一张。</strong></p>
+<p align="center">
+  <a href="https://github.com/a86492135/RAWLens/releases/latest"><strong>下载 macOS 与 Windows 版</strong></a>　·
+  <a href="macOS/README.md">Mac 使用指南</a>　·
+  <a href="Windows/README.md">Windows 使用指南</a>　·
+  <a href="macOS/Tests/CameraCoverage.md">机型与样片</a>
+</p>
 
-## 下载 3.9.0
+<p align="center">
+  <a href="docs/RawLens-Home.jpg"><img src="docs/RawLens-Home.jpg" width="100%" alt="RAWLens 首页，日照金山背景与存储设备、最近打开的文件夹入口"></a>
+</p>
+<p align="center"><sub>macOS 3.8.0 首页 · 从存储卡打开照片，或把文件夹拖入窗口。磁盘与最近打开的目录为演示数据。</sub></p>
 
-| 平台 | 下载 | 使用说明 |
+## 选瞬间，看细节
+
+<p align="center">
+  <a href="docs/RawLens-Moment.jpg"><img src="docs/RawLens-Moment.jpg" width="49%" alt="选瞬间，战斗机掠过暮色中的凝结云"></a>
+  <a href="docs/RawLens-Detail.jpg"><img src="docs/RawLens-Detail.jpg" width="49%" alt="看细节，雪地赤狐的眼睛与毛发"></a>
+</p>
+<p align="center"><sub>这两张为 AI 生成的宣传图。下方显影对比使用相机实拍原片。</sub></p>
+
+用胶片条快速翻过一组连拍，放大检查焦点。打星或标记保留后，按筛选结果把选中的照片拷到指定目录。同名的 JPG 和 RAW 可以成对浏览。
+
+## 同一张 RAW，放大看差别
+
+<p align="center">
+  <a href="docs/RawLens-3.2.0-ACR.png"><img src="docs/RawLens-3.2.0-ACR.png" width="100%" alt="战斗机实拍，左侧 RAWLens 3.2.0 Metal，右侧 Adobe Camera Raw 18.7，点击查看原图"></a>
+</p>
+<p align="center"><sub>Sony α1 II　·　400 mm　·　f/8　·　1/2000 s　·　ISO 400　·　<a href="docs/RawLens-3.2.0-ACR.png">查看原图</a></sub></p>
+
+上方精修全图仅供构图参考。下方两组细节来自同一张 `DSC07926.ARW`。左侧为 **RAWLens 3.2.0 Metal**，右侧为 **Adobe Camera Raw 18.7（Adobe 颜色）**。两侧曝光补偿均为 0 EV，未套用精修参数，未使用 AI 降噪或输出锐化。
+
+## Windows 单张视图
+
+<p align="center">
+  <a href="Windows/resources/Windows-preview.png"><img src="Windows/resources/Windows-preview.png" width="100%" alt="Windows 客户端单张视图，显示直方图、星级与底部胶片条"></a>
+</p>
+<p align="center"><sub>Qt 离屏测试截图，示例 JPEG 取自内置背景。实际字体与窗口外观可能略有不同。</sub></p>
+<!-- /RAWLens showcase -->
+
+## 下载与安装
+
+[打开最新版本的 Assets](https://github.com/a86492135/RAWLens/releases/latest)　·　[历史版本](https://github.com/a86492135/RAWLens/releases)
+
+| 平台 | 选择哪个文件 | 安装方式 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [正式版 DMG](https://github.com/a86492135/RAWLens/releases/tag/v3.9.0) | [Mac 操作与机型支持](macOS/README.md) |
-| Windows x64 | [Preview 1，CPU 或 NVIDIA CUDA](https://github.com/a86492135/RAWLens/releases/tag/v3.9.0-preview.1) | [Windows 安装与快捷键](Windows/README.md) |
+| macOS 13 及以上，Apple Silicon | `arm64.dmg` | 打开磁盘映像，把 RawLens 拖入「应用程序」。 |
+| Windows 10 / 11 x64 | `Windows-x64-CPU.zip` | 完整解压后运行 `RawLens.exe`。不确定显卡型号时选这个包。 |
+| Windows x64，配备兼容的 NVIDIA 显卡 | `Windows-x64-CUDA.zip` | 完整解压后运行 `RawLens.exe`。无法使用 CUDA 时会回退到 CPU。 |
 
-桌面版统一在 [RAWLens 发布页](https://github.com/a86492135/RAWLens/releases) 提供下载。Mac 正式版使用 DMG，Windows 预览版提供 CPU 和 CUDA 两种 ZIP。
-
-**从旧版迁移**　旧客户端内置了原仓库地址，首次换版请从上表手动下载。已发布的 Mac 3.9.0 安装包保留原图标。当前源码已采用白底光圈图标。
+**[3.9.0](https://github.com/a86492135/RAWLens/releases/tag/v3.9.0)**　Mac 为正式版，保留原图标。Windows 两个 ZIP 均为未签名的 Preview 1，建议先使用原片副本试用。旧客户端内置原仓库地址，请从上方发布页手动下载。
 
 ## 从源码构建
 
@@ -43,6 +82,6 @@ cd Windows
 
 ## 源码与许可
 
-合并起点为 [macOS 706cfb8](https://github.com/a86492135/RAWLens/commit/706cfb8e6370eb1aa4dd4802442a3c036ebe921d) 和 [Windows 81fa6e1](https://github.com/a86492135/RAWLens/commit/81fa6e1ae130b38a4cf27e053fb9b8d32ef18143)。保留两端原有的发布记录和版权声明。
+合并起点为 [macOS 706cfb8](https://github.com/a86492135/RAWLens/commit/706cfb8e6370eb1aa4dd4802442a3c036ebe921d) 和 [Windows 81fa6e1](https://github.com/a86492135/RAWLens/commit/81fa6e1ae130b38a4cf27e053fb9b8d32ef18143)。保留两端的 Git 历史和版权声明。参见[桌面版发布流程](docs/RELEASING.md)。
 
 [GPL-3.0-only](LICENSE) · [macOS 第三方声明](THIRD_PARTY.md) · [Windows 第三方声明](Windows/THIRD_PARTY.md)

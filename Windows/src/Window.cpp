@@ -39,7 +39,7 @@ struct WindowsRelease {
     QVersionNumber version;
     QString tag;
 };
-// The repository's latest release may contain only a Mac installer.
+// A stable Mac release can include Windows previews. Require the exact stable ZIP.
 WindowsRelease windowsRelease(const QJsonArray& entries,const QString& backend){
     WindowsRelease best;
     for(const auto& entry:entries){
@@ -621,6 +621,17 @@ static bool testWindowsReleases(){
     };
     const QString cpu="RawLens-3.9.0-Windows-x64-CPU.zip";
     const auto mac=entry("v3.9.0","RawLens-3.9.0-arm64.dmg");
+    auto shared=mac;
+    auto assets=mac.value("assets").toArray();
+    for(const QString backend:{"CPU","CUDA"}){
+        const QString name="RawLens-3.9.0-preview.1-Windows-x64-"+backend+".zip";
+        assets.append(QJsonObject{{"name",name},{"state","uploaded"},{"size",100}});
+    }
+    shared["assets"]=assets;
+    if(!windowsRelease({shared},"CPU").version.isNull() || !windowsRelease({shared},"CUDA").version.isNull())return false;
+    assets.append(entry("v3.9.0",cpu).value("assets").toArray().first());
+    shared["assets"]=assets;
+    if(windowsRelease({shared},"CPU").tag!="v3.9.0" || !windowsRelease({shared},"CUDA").version.isNull())return false;
     const QJsonArray invalid{mac,entry("v3.9.0-preview.1",cpu),entry("v3.9.0",cpu,true),
         entry("v3.9.0",cpu,false,true),entry("v3.9.0",cpu,false,false,"open"),
         entry("v3.9.0",cpu,false,false,"uploaded",0),entry("v3.9.1",cpu)};
