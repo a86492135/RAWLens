@@ -2,6 +2,7 @@
 #pragma once
 #include "common.h"
 #include "Banyan.h"
+#include "../Shared/AFTypes.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -29,13 +30,6 @@ struct DecodeOptions {
     bool xtrans = false; // experimental
 };
 
-namespace af {
-// Normalized coordinates with top-left origin in the *displayed* image.
-// Point-only records have zero extents. Never substitute the image center.
-struct Region { double x,y,w,h; };
-using Regions = std::vector<Region>;
-
-}
 struct ExifInfo {
     af::Regions focus;
     std::wstring camera;

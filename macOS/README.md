@@ -2,7 +2,7 @@
 
 **构建 29**　·　Apple Silicon　·　macOS 13 或更新版本　·　[使用说明](使用说明.txt)　·　[第三方组件](../THIRD_PARTY.md)
 
-macOS 版由 Jingtian.W 开发，沿用 [GPL-3.0-only](../LICENSE) 许可。[下载 3.9.0](https://github.com/a86492135/RawLens-MacOS/releases/tag/v3.9.0)　·　[实测机型与样片](Tests/CameraCoverage.md)
+macOS 版由 Jingtian.W 开发，沿用 [GPL-3.0-only](../LICENSE) 许可。[下载 3.9.0](https://github.com/a86492135/RAWLens/releases/tag/v3.9.0)　·　[实测机型与样片](Tests/CameraCoverage.md)
 
 ## 从连拍里选片
 
@@ -24,7 +24,7 @@ macOS 版由 Jingtian.W 开发，沿用 [GPL-3.0-only](../LICENSE) 许可。[下
 
 ## 3.9.0 的解码与显影
 
-[引擎版本](EngineVersions.h) 从 3.2.0 的算法基线起独立编号。当前 macOS 应用不再使用 LibRaw 或 AgX，也不附带 Adobe 相机配置文件。
+[引擎版本](../Shared/EngineVersions.h) 从 3.2.0 的算法基线起独立编号。当前 macOS 应用不再使用 LibRaw 或 AgX，也不附带 Adobe 相机配置文件。
 
 - **Banyan·榕 1.7.0** 对佳能无损 CRX 按 1 MiB 分块读取，在解码当前块时请求预读下一块。索尼 α1 II 无损 ARW 提前读取下一组 Huffman 前缀。尼康 HE 和 `HE*` 解包沿用 3.8.0。
 - **Alder·赤杨 1.7.0** 使用 Metal 显影和映射色调。高感降噪时根据相邻行列区分连续细线与孤立噪点，减少平坦暗部的彩噪。弱纹理反差增强时也可能保留更多噪声。兼容的佳能 C-RAW 仍由 macOS RAW 解码，再由 Alder 处理全尺寸线性图像。
@@ -73,7 +73,7 @@ bash macOS/build.sh "$out/RawLens.app"
 <details>
 <summary>历史记录 · 3.5.0 及更早版本</summary>
 
-下方保留旧版的说明和测试记录。旧版依赖、控件、快捷键、构建步骤及测试数据均只适用于相应历史版本。另见 [3.5.0 使用说明](../tools/legacy35/使用说明.txt)。
+下方保留旧版的说明和测试记录。旧版依赖、控件、快捷键、构建步骤及测试数据均只适用于相应历史版本。另见 [3.5.0 使用说明](https://github.com/a86492135/RAWLens/blob/706cfb8e6370eb1aa4dd4802442a3c036ebe921d/tools/legacy35/使用说明.txt)。
 
 **macOS 版作者　Jingtian.W**　·　[使用指南](../README.md)　·　[第三方组件](../THIRD_PARTY.md)
 
@@ -86,7 +86,7 @@ bash macOS/build.sh "$out/RawLens.app"
 | Alder·赤杨 | 1.3.0 | Bayer 相位分组、阴影彩噪抑制、连续细线保护、重绘一致性 |
 | Banyan·榕 | 1.3.0 | Sony 无损双符号查表与并行解包、佳能 Rice 解码阈值优化 |
 
-两个版本均从本次命名开始记录，以 3.2.0 的算法为基线。构建 22 的界面仍使用旧名称「RawLens 3」，主分支已更新「关于」和单张照片信息栏。版本值统一定义在 [EngineVersions.h](EngineVersions.h)。组件独立编号，新增能力更新次版本，修复问题更新补丁版本。仅改界面或文档时不变更算法版本。
+两个版本均从本次命名开始记录，以 3.2.0 的算法为基线。构建 22 的界面仍使用旧名称「RawLens 3」，主分支已更新「关于」和单张照片信息栏。版本值统一定义在 [EngineVersions.h](../Shared/EngineVersions.h)。组件独立编号，新增能力更新次版本，修复问题更新补丁版本。仅改界面或文档时不变更算法版本。
 
 ## 3.5.0　构建 25
 
@@ -400,7 +400,7 @@ bash macOS/Tests/benchmark.sh "/path/to/photos" --scrub
 ## 2.0.11 应用内更新
 
 - 首页、应用菜单和关于窗口共用一个更新面板。默认启动后在后台查询 GitHub Releases，按 24 小时间隔限制自动检查，手动检查可随时使用。关闭窗口会取消当前请求。
-- 从 a86492135/RawLens-MacOS 的最新正式版读取三段数字版本号。发布时使用 vX.Y.Z 标签，将 RawLens-X.Y.Z-arm64.dmg 作为附件上传。只接受提供 SHA-256 摘要的对应安装包，过滤预发布版和旧版。API 受限时，应用从同一仓库的 /releases/latest 跳转解析正式发布页，并用 HEAD 查询附件大小。为支持这条备用路径，发布正文需写明完整的 DMG 文件名，再单列一段 **DMG SHA-256**，下一段用行内代码标记 64 位十六进制摘要。
+- 从 a86492135/RAWLens 的最新正式版读取三段数字版本号。发布时使用 vX.Y.Z 标签，将 RawLens-X.Y.Z-arm64.dmg 作为附件上传。只接受提供 SHA-256 摘要的对应安装包，过滤预发布版和旧版。API 受限时，应用从同一仓库的 /releases/latest 跳转解析正式发布页，并用 HEAD 查询附件大小。为支持这条备用路径，发布正文需写明完整的 DMG 文件名，再单列一段 **DMG SHA-256**，下一段用行内代码标记 64 位十六进制摘要。
 - 点击「下载新版」才会发起下载。校验文件大小和 SHA-256，保留系统下载隔离属性，保存到下载文件夹。复用相同文件，重名且内容不同则另存。安装需用户在访达中完成。
 - Tests/UpdateChecks.swift 使用本地模拟数据验证版本比较、附件来源、校验失败、下载隔离及重名处理，不访问 GitHub 或用户的下载文件夹。
 

@@ -31,7 +31,7 @@ enum UpdateIssue: LocalizedError {
 }
 
 struct MacUpdate {
-    static let repository = "a86492135/RawLens-MacOS"
+    static let repository = "a86492135/RAWLens"
     static let latest = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     static let releases = URL(string: "https://github.com/\(repository)/releases/latest")!
     let version: String

@@ -8,7 +8,10 @@ app="${1:-$PWD/dist/RawLens.app}"
 out="$app/Contents"
 res="$out/Resources"
 mkdir -p "$out/MacOS" "$res" .build/Icon.iconset
+version="$(cat ../VERSION)"
+[[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "Invalid desktop VERSION" >&2; exit 1; }
 cp Info.plist "$out/"
+plutil -insert CFBundleShortVersionString -string "$version" "$out/Info.plist"
 cp Sunrise.png "$res/"
 cp ../LICENSE ../THIRD_PARTY.md Notices.txt "$res/"
 cat Detail.h Develop.metal > "$res/Develop.metal"
