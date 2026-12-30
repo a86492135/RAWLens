@@ -24,16 +24,42 @@ bool confirm(QWidget* owner,QString heading,QString reason,QString accept){
     auto yes=q.addButton(accept,QMessageBox::DestructiveRole);q.setDefaultButton(QMessageBox::Cancel);q.setEscapeButton(QMessageBox::Cancel);
     q.exec();return q.clickedButton()==yes;
 }
-const QString releases="https://github.com/a86492135/RawLens-Windows/releases";
+const QString releases="https://github.com/a86492135/RAWLens/releases";
 QVersionNumber stableVersion(QString tag){
     if(tag.startsWith('v'))tag.remove(0,1);
     qsizetype end=0;
     auto version=QVersionNumber::fromString(tag,&end);
-    if(end!=tag.size() || version.segmentCount()!=3)return {};
+    if(end!=tag.size() || version.segmentCount()!=3 || version.toString()!=tag)return {};
     return version;
 }
 bool offersUpdate(const QVersionNumber& release,const QVersionNumber& current,bool preview){
     return release>current || (preview && release==current);
+}
+struct WindowsRelease {
+    QVersionNumber version;
+    QString tag;
+};
+// The repository's latest release may contain only a Mac installer.
+WindowsRelease windowsRelease(const QJsonArray& entries,const QString& backend){
+    WindowsRelease best;
+    for(const auto& entry:entries){
+        const auto release=entry.toObject();
+        if(release.value("draft").toBool(true) || release.value("prerelease").toBool(true))continue;
+        const auto tag=release.value("tag_name").toString();
+        const auto version=stableVersion(tag);
+        if(version.isNull() || (!best.version.isNull() && version<=best.version))continue;
+        const auto filename="RawLens-"+version.toString()+"-Windows-x64-"+backend+".zip";
+        const auto assets=release.value("assets").toArray();
+        for(const auto& item:assets){
+            const auto asset=item.toObject();
+            if(asset.value("name").toString()==filename && asset.value("state").toString()=="uploaded"
+               && asset.value("size").toInteger()>0){
+                best={version,tag};
+                break;
+            }
+        }
+    }
+    return best;
 }
 }
 Window::Window(){
@@ -280,16 +306,21 @@ void Window::menu(){
         "拷卡保留原片。需要带上本机星级时，使用「导出筛选结果及星级」。");});
     add(help,"检查更新…","",[this]{
         auto manager=new QNetworkAccessManager(this);
-        QNetworkRequest r(QUrl("https://api.github.com/repos/a86492135/RawLens-Windows/releases/latest"));
+        QNetworkRequest r(QUrl("https://api.github.com/repos/a86492135/RAWLens/releases?per_page=100"));
         r.setTransferTimeout(8000);r.setRawHeader("User-Agent","RawLens-Windows");
         auto reply=manager->get(r);
         connect(reply,&QNetworkReply::finished,this,[this,reply,manager]{
-            auto tag=QJsonDocument::fromJson(reply->readAll()).object().value("tag_name").toString();
+            const auto entries=reply->error()==QNetworkReply::NoError
+                ?QJsonDocument::fromJson(reply->readAll()).array():QJsonArray{};
             manager->deleteLater();
-            auto v=stableVersion(tag);
+            const QString backend=RAWLENS_CUDA?"CUDA":"CPU";
+            const auto release=windowsRelease(entries,backend);
+            const auto& v=release.version;
             const bool newer=offersUpdate(v,stableVersion(RL_APP_VERSION),RL_PREVIEW_NUMBER>0);
-            QString text=v.isNull()?"未获取到正式版本。":newer?"发现正式版 "+v.toString():"没有更新的正式版本。";
-            if(QMessageBox::question(this,"检查更新",text+"\n打开 GitHub 发布页？")==QMessageBox::Yes)QDesktopServices::openUrl(QUrl(releases));
+            const QString text=v.isNull()?"未获取到 Windows x64 "+backend+" 正式版本。"
+                :newer?"发现正式版 "+v.toString():"没有更新的正式版本。";
+            const auto page=newer?releases+"/tag/"+release.tag:releases;
+            if(QMessageBox::question(this,"检查更新",text+"\n打开 GitHub 发布页？")==QMessageBox::Yes)QDesktopServices::openUrl(QUrl(page));
         });});
     add(help,"关于 RawLens","",[this]{
         std::string name;bool gpu=alder::cudaAvailable(&name);
@@ -583,7 +614,25 @@ void Window::closeEvent(QCloseEvent* e){
     if(busy){cancel.store(1);note("正在安全停止操作，完成后请再次关闭。");e->ignore();return;}
     e->accept();
 }
+static bool testWindowsReleases(){
+    auto entry=[](QString tag,QString name,bool draft=false,bool preview=false,QString state="uploaded",int size=100){
+        const QJsonObject asset{{"name",name},{"state",state},{"size",size}};
+        return QJsonObject{{"tag_name",tag},{"draft",draft},{"prerelease",preview},{"assets",QJsonArray{asset}}};
+    };
+    const QString cpu="RawLens-3.9.0-Windows-x64-CPU.zip";
+    const auto mac=entry("v3.9.0","RawLens-3.9.0-arm64.dmg");
+    const QJsonArray invalid{mac,entry("v3.9.0-preview.1",cpu),entry("v3.9.0",cpu,true),
+        entry("v3.9.0",cpu,false,true),entry("v3.9.0",cpu,false,false,"open"),
+        entry("v3.9.0",cpu,false,false,"uploaded",0),entry("v3.9.1",cpu)};
+    if(!windowsRelease(invalid,"CPU").version.isNull())return false;
+    const auto cuda=entry("v3.9.1","RawLens-3.9.1-Windows-x64-CUDA.zip");
+    if(!windowsRelease({mac,cuda},"CPU").version.isNull())return false;
+    const QJsonArray mixed{cuda,mac,entry("v3.9.0",cpu),entry("v3.10.0","RawLens-3.10.0-Windows-x64-CPU.zip"),
+                           entry("v3.8.0","RawLens-3.8.0-Windows-x64-CPU.zip")};
+    return windowsRelease(mixed,"CPU").tag=="v3.10.0" && windowsRelease(mixed,"CUDA").tag=="v3.9.1";
+}
 int Window::selfTest(const QString& output){
+    if(!testWindowsReleases())return 14;
     const auto installed=stableVersion(RL_APP_VERSION);
     const auto stable=stableVersion("v" RL_APP_VERSION);
     const QVersionNumber next(installed.majorVersion()+1,0,0);

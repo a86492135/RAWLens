@@ -4,7 +4,7 @@ import Foundation
 @main enum UpdateChecks {
     static func main() throws {
         let name = "RawLens-2.0.10-arm64.dmg"
-        let address = "https://github.com/a86492135/RawLens-macOS/releases/download/v2.0.10/\(name)"
+        let address = "https://github.com/a86492135/RAWLens/releases/download/v2.0.10/\(name)"
         let hash = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         func release(_ edits: [String:Any] = [:], asset: [String:Any] = [:]) throws -> Data {
             let base: [String:Any] = ["name": name, "state": "uploaded", "size": 3,
@@ -32,6 +32,8 @@ import Foundation
         rejects(try release(["draft":true]))
         rejects(try release(["prerelease":true]))
         rejects(try release(["assets":[]]))
+        rejects(try release(asset:["name":"RawLens-2.0.10-Windows-x64-CPU.zip"]))
+        rejects(try release(asset:["browser_download_url":address.replacingOccurrences(of:"/RAWLens/",with:"/other/")]))
         rejects(Data("not JSON".utf8))
         rejects(try release(asset:["digest":NSNull()]))
         rejects(try release(asset:["digest":"sha256:1234"]))
@@ -57,7 +59,7 @@ import Foundation
         let newer = try MacUpdate.publicRelease(Data(html.utf8), page:page, current:"2.0.11")
         precondition(newer == nil)
         for (text,location) in [
-            (html, URL(string:"https://example.com/a86492135/RawLens-MacOS/releases/tag/v2.0.10")!),
+            (html, URL(string:"https://example.com/a86492135/RAWLens/releases/tag/v2.0.10")!),
             (html.replacingOccurrences(of:"SHA-256",with:"unknown"),page),
             (html.replacingOccurrences(of:name,with:"another.dmg"),page),
             (html.replacingOccurrences(of:"ba7816",with:"nothex"),page)

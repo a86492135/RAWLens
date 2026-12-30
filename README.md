@@ -1,16 +1,18 @@
 <p align="center"><img src="docs/RawLens.png" width="100" alt="RawLens 白底光圈与星标"></p>
-<h1 align="center">RawLens Desktop</h1>
+<h1 align="center">RAWLens</h1>
 <p align="center">在 Mac 和 Windows 上浏览 RAW、核对焦点、标记星级并拷贝选中的照片。</p>
-<p align="center"><a href="https://github.com/a86492135/RawLens-Desktop/actions/workflows/desktop.yml"><img alt="构建与测试" src="https://github.com/a86492135/RawLens-Desktop/actions/workflows/desktop.yml/badge.svg"></a></p>
+<p align="center"><a href="https://github.com/a86492135/RAWLens/actions/workflows/desktop.yml"><img alt="构建与测试" src="https://github.com/a86492135/RAWLens/actions/workflows/desktop.yml/badge.svg"></a></p>
 
 ## 下载 3.9.0
 
 | 平台 | 下载 | 使用说明 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple Silicon | [正式版 DMG](https://github.com/a86492135/RawLens-MacOS/releases/tag/v3.9.0) | [Mac 操作与机型支持](macOS/README.md) |
-| Windows x64 | [Preview 1，CPU 或 NVIDIA CUDA](https://github.com/a86492135/RawLens-Windows/releases/tag/v3.9.0-preview.1) | [Windows 安装与快捷键](Windows/README.md) |
+| macOS 13 及以上，Apple Silicon | [正式版 DMG](https://github.com/a86492135/RAWLens/releases/tag/v3.9.0) | [Mac 操作与机型支持](macOS/README.md) |
+| Windows x64 | [Preview 1，CPU 或 NVIDIA CUDA](https://github.com/a86492135/RAWLens/releases/tag/v3.9.0-preview.1) | [Windows 安装与快捷键](Windows/README.md) |
 
-两个客户端继续通过各自原有的发布页检查更新。已发布的 Mac 3.9.0 安装包保留原图标。下次签名发布时将采用源码中的白底光圈图标。
+桌面版统一在 [RAWLens 发布页](https://github.com/a86492135/RAWLens/releases) 提供下载。Mac 正式版使用 DMG，Windows 预览版提供 CPU 和 CUDA 两种 ZIP。
+
+**从旧版迁移**　旧客户端内置了原仓库地址，首次换版请从上表手动下载。已发布的 Mac 3.9.0 安装包保留原图标。当前源码已采用白底光圈图标。
 
 ## 从源码构建
 
@@ -41,6 +43,6 @@ cd Windows
 
 ## 源码与许可
 
-合并起点为 [macOS 706cfb8](https://github.com/a86492135/RawLens-MacOS/commit/706cfb8e6370eb1aa4dd4802442a3c036ebe921d) 和 [Windows 81fa6e1](https://github.com/a86492135/RawLens-Windows/commit/81fa6e1ae130b38a4cf27e053fb9b8d32ef18143)。保留两端原有的发布记录和版权声明。
+合并起点为 [macOS 706cfb8](https://github.com/a86492135/RAWLens/commit/706cfb8e6370eb1aa4dd4802442a3c036ebe921d) 和 [Windows 81fa6e1](https://github.com/a86492135/RAWLens/commit/81fa6e1ae130b38a4cf27e053fb9b8d32ef18143)。保留两端原有的发布记录和版权声明。
 
 [GPL-3.0-only](LICENSE) · [macOS 第三方声明](THIRD_PARTY.md) · [Windows 第三方声明](Windows/THIRD_PARTY.md)
