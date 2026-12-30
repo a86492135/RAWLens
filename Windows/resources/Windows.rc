@@ -1,0 +1,30 @@
+#include <windows.h>
+#include "AppVersion.h"
+1 ICON "RawLens.ico"
+1 VERSIONINFO
+ FILEVERSION RL_WIN_VERSION
+ PRODUCTVERSION RL_WIN_VERSION
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#if RL_PREVIEW_NUMBER
+ FILEFLAGS VS_FF_PRERELEASE
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "CompanyName", "RawLens\0"
+   VALUE "FileDescription", "RawLens for Windows\0"
+   VALUE "FileVersion", RL_WIN_FILE_VERSION
+   VALUE "ProductName", "RawLens\0"
+   VALUE "ProductVersion", RL_WIN_PRODUCT_VERSION
+   VALUE "OriginalFilename", "RawLens.exe\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END

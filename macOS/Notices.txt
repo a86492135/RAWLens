@@ -1,0 +1,3 @@
+RawLens for macOS · GPL-3.0-only
+See LICENSE for the terms of the software license.
+System frameworks including Metal, ImageIO and Core Image are supplied with macOS.
