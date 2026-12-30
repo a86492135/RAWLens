@@ -63,3 +63,13 @@ jobs:
           path: Windows/dist/*-${{ matrix.backend }}.zip
           archive: false
           if-no-files-found: error
+
+  release-page:
+    name: Check fixed gallery and desktop package names
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 scripts/release.py
