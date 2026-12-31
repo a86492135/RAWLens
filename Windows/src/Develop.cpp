@@ -209,19 +209,18 @@ QImage preview(const Photo& p,int edge) try {
     }
     return out.isNull()?shellImage(p.path,edge):out;
 } catch(...) {return {};}
-static QString describe(const NativePlane& r) {
-    QStringList parts;
-    if(!r.model.empty()) parts<<QString::fromStdString(r.model);
-    if(!r.lens.empty()) parts<<QString::fromStdString(r.lens);
-    QStringList capture;
-    if(r.focal>0) capture<<QString::number(r.focal,'g',4)+" mm";
-    if(r.aperture>0) capture<<"ƒ/"+QString::number(r.aperture,'g',3);
-    if(r.shutter>0) capture<<(r.shutter<0.5f?"1/"+QString::number(qRound(1./r.shutter))+" s":QString::number(r.shutter,'g',3)+" s");
-    if(r.iso) capture<<"ISO "+QString::number(r.iso);
-    if(!capture.isEmpty()) parts<<capture.join("   ");
-    if(!r.date.empty()) parts<<QString::fromStdString(r.date);
-    if(r.bits) parts<<QString("%1 bit  %2").arg(r.bits).arg(QString::fromStdString(r.encoding));
-    return parts.join('\n');
+static CaptureDetails describe(const NativePlane& r) {
+    CaptureDetails d;
+    d.model=QString::fromStdString(r.model);
+    d.lens=QString::fromStdString(r.lens);
+    d.date=QString::fromStdString(r.date);
+    d.encoding=QString::fromStdString(r.encoding);
+    if(r.focal>0) d.focal=QString::number(r.focal,'g',4)+" mm";
+    if(r.aperture>0) d.aperture="ƒ/"+QString::number(r.aperture,'g',3);
+    if(r.shutter>0) d.shutter=r.shutter<0.5f?"1/"+QString::number(qRound(1./r.shutter))+" s":QString::number(r.shutter,'g',3)+" s";
+    if(r.iso) d.iso=QString::number(r.iso);
+    if(r.bits) d.bits=QString::number(r.bits)+" bit";
+    return d;
 }
 static void histogram(Frame& f) {
     auto in=f.image.convertToFormat(QImage::Format_ARGB32);
@@ -285,7 +284,8 @@ Display render(const Photo& p,alder::Options opt,bool preferWic,Sensor& cache) t
             if(linear.isNull()||stop())return false;
             bool cr=banyan::suffix(path,"cr3")&&canonIsCRaw(path);
             f->decoder=banyan::name(cr?banyan::Decoder::canonCompressed:banyan::Decoder::system);
-            f->focus={};f->details.clear();f->unpackMs=0;
+            f->focus={};f->details={};f->unpackMs=0;
+            if(iso>0) f->details.iso=QString::number(iso);
             NativeTags tags;
             if(banyan::tags(path,tags)) f->focus=af::read(tags,cr);
             return alder::developLinear(reinterpret_cast<const uint16_t*>(linear.constBits()),linear.width(),linear.height(),iso,opt,*data);

@@ -8,9 +8,13 @@
 #include <QStringList>
 #include <array>
 namespace lens {
+struct CaptureDetails {
+    QString model, lens, date, focal, aperture, shutter, iso, bits, encoding;
+};
 struct Frame {
     QImage image;
-    QString decoder, device, note, details;
+    QString decoder, device, note;
+    CaptureDetails details;
     af::Regions focus;
     std::array<std::array<quint32,256>,4> hist{};
     float gain = 0;
