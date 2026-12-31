@@ -89,7 +89,9 @@ if(BUILD_TESTING)
     add_executable(test_library tests/library.cpp)
     target_link_libraries(test_library PRIVATE workflow)
     add_test(NAME library COMMAND test_library)
-    add_test(NAME desktop COMMAND RawLens --self-test)
+    # Windows GUI applications have no reliable stderr stream under CTest.
+    add_test(NAME desktop COMMAND "${CMAKE_COMMAND}"
+      "-DAPP=$<TARGET_FILE:RawLens>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop.cmake")
     set_tests_properties(desktop PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
   endif()
 endif()

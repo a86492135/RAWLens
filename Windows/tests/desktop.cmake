@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-only
+set(log "${CMAKE_CURRENT_BINARY_DIR}/desktop-test.log")
+file(REMOVE "${log}")
+set(ENV{RAWLENS_TEST_LOG} "${log}")
+execute_process(COMMAND "${APP}" --self-test RESULT_VARIABLE result TIMEOUT 85)
+if(NOT "${result}" STREQUAL "0")
+  if(EXISTS "${log}")
+    file(READ "${log}" details)
+  endif()
+  message(FATAL_ERROR "RAWLens desktop self-test failed (${result})\n${details}")
+endif()

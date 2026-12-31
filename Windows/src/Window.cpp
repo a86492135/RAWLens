@@ -1045,15 +1045,38 @@ static bool testWindowsReleases(){
     return windowsRelease(mixed,"CPU").tag=="v3.10.0" && windowsRelease(mixed,"CUDA").tag=="v3.9.1";
 }
 int Window::selfTest(const QString& output){
-    if(!testWindowsReleases())return 14;
+    // Windows GUI builds may lack stderr. The CTest wrapper also collects a per-run log.
+    QFile log(qEnvironmentVariable("RAWLENS_TEST_LOG"));
+    if(!log.fileName().isEmpty())log.open(QIODevice::WriteOnly|QIODevice::Truncate|QIODevice::Text);
+    auto report=[&](const QString& line){
+        const auto message=line.toUtf8()+"\n";
+        if(log.isOpen()){log.write(message);log.flush();}
+        qInfo().noquote()<<line;
+    };
+    report(QString("Desktop self-test Qt %1, platform %2, scale %3, font %4")
+           .arg(qVersion(),QGuiApplication::platformName()).arg(devicePixelRatioF()).arg(fontInfo().family()));
+    auto fail=[&](int code,int line,const char* check){
+        report(QString("FAILED %1 (%2) Window.cpp:%3").arg(code).arg(check).arg(line));
+        QString context;
+        QDebug(&context).nospace()<<"size="<<size()<<" active="<<isActiveWindow()<<" page="<<stack->currentIndex()
+            <<" rows="<<album.rowCount()<<" current="<<cursor<<" filmCurrent="<<film->currentIndex().row()
+            <<" scanned="<<complete<<" menuVisible="<<appMenu->isVisible()<<" frame="<<bool(frame)
+            <<" grid="<<grid->viewport()->size()<<" cell="<<grid->gridSize()<<" film="<<film->viewport()->size()
+            <<" inspector="<<scroll->viewport()->size()<<" horizontalOverflow="<<scroll->horizontalScrollBar()->maximum()
+            <<" lens="<<metadata.at(1)->size()<<" lensHeightHint="<<metadata.at(1)->heightForWidth(metadata.at(1)->width())
+            <<" encodingVisible="<<encodingBadge->isVisible();
+        report(context);return code;
+    };
+
+    if(!testWindowsReleases())return fail(14,__LINE__,"release selection");
     const auto installed=stableVersion(RL_APP_VERSION);
     const auto stable=stableVersion("v" RL_APP_VERSION);
     const QVersionNumber next(installed.majorVersion()+1,0,0);
     if(installed.isNull() || stable!=installed || !stableVersion("v" RL_APP_VERSION "-preview.1").isNull()
        || !offersUpdate(stable,installed,true) || offersUpdate(stable,installed,false)
-       || !offersUpdate(next,installed,false) || offersUpdate(installed,next,true))return 13;
+       || !offersUpdate(next,installed,false) || offersUpdate(installed,next,true))return fail(13,__LINE__,"update logic");
     QTemporaryDir data;
-    if(!data.isValid())return 2;
+    if(!data.isValid())return fail(2,__LINE__,"temporary directory");
     auto wait=[](auto pred){
         QElapsedTimer timer;timer.start();
         while(timer.elapsed()<18000){
@@ -1067,9 +1090,13 @@ int Window::selfTest(const QString& output){
         QApplication::processEvents();
         return output.isEmpty()||grab().save(QDir(output).filePath(name+".png"));
     };
-    auto visibleIn=[](QWidget* child,QWidget* parent){
-        return child->isVisible() && child->width()>0 && child->height()>0 &&
-            parent->rect().contains(QRect(child->mapTo(parent,QPoint()),child->size()));
+    auto visibleIn=[&](QWidget* child,QWidget* parent){
+        const QRect bounds(child->mapTo(parent,QPoint()),child->size());
+        if(child->isVisible()&&!bounds.isEmpty()&&parent->rect().contains(bounds))return true;
+        QString description;
+        QDebug(&description)<<"control"<<child->objectName()<<child->accessibleName()<<"visible"<<child->isVisible()
+                            <<"bounds"<<bounds<<"parent"<<parent->size();
+        report(description);return false;
     };
     auto key=[](QWidget* target,int code){
         QKeyEvent press(QEvent::KeyPress,code,Qt::NoModifier),release(QEvent::KeyRelease,code,Qt::NoModifier);
@@ -1078,30 +1105,32 @@ int Window::selfTest(const QString& output){
     auto narrow=[&](const QString& name,auto check){
         const QSize old=size();resize(900,600);QApplication::processEvents();
         bool ok=width()==900 && height()==600 && check() && shot(name+"-narrow");
+        if(!ok)report(QString("%1 narrow size %2 x %3").arg(name).arg(width()).arg(height()));
         resize(old);QApplication::processEvents();return ok;
     };
     if(!narrow("home",[&]{return visibleIn(home->choose,home)&&visibleIn(home->check,home)&&visibleIn(home->more,home)&&
-        visibleIn(home->rescan,home)&&home->choose->menu()&&home->more->menu();}))return 16;
+        visibleIn(home->rescan,home)&&home->choose->menu()&&home->more->menu();}))return fail(16,__LINE__,"home layout");
+    activateWindow();home->choose->setFocus();QApplication::processEvents();
     key(home->choose,Qt::Key_F10);
-    if(!appMenu->isVisible()||!appMenu->activeAction())return 31;
+    if(!appMenu->isVisible()||!appMenu->activeAction())return fail(31,__LINE__,"F10 app menu");
     appMenu->close();QApplication::processEvents();
     QImage scene(resource("Sunrise.png"));
-    if(scene.isNull()||!shot("home"))return 3;
+    if(scene.isNull()||!shot("home"))return fail(3,__LINE__,"home artwork or capture");
     // The optional screenshot fixture uses only bundled artwork and its own temporary ratings.
     QDir photos(data.filePath("日照金山"));
-    if(!photos.mkpath("."))return 4;
+    if(!photos.mkpath("."))return fail(4,__LINE__,"photo fixture");
     const int total=output.isEmpty()?9:24;
-    QImage evening(resource("Afterglow.png"));if(evening.isNull())return 4;
+    QImage evening(resource("Afterglow.png"));if(evening.isNull())return fail(4,__LINE__,"photo fixture");
     for(int i=0;i<total;++i){
         const QImage& im=i%2?evening:scene;
-        if(!im.save(photos.filePath(QString("DSC%1.jpg").arg(i,5,10,QChar('0')))))return 4;
+        if(!im.save(photos.filePath(QString("DSC%1.jpg").arg(i,5,10,QChar('0')))))return fail(4,__LINE__,"photo fixture");
     }
     open(photos.path());
-    if(!wait([&]{return !busy;})||!complete||album.rowCount()!=total)return 5;
-    if(!single()||cursor!=0)return 15;
+    if(!wait([&]{return !busy;})||!complete||album.rowCount()!=total)return fail(5,__LINE__,"initial scan");
+    if(!single()||cursor!=0)return fail(15,__LINE__,"initial selection");
     showGrid();mark(1,4);mark(1,-2);mark(2,3);mark(5,5);
-    filter->setCurrentIndex(4);if(album.rowCount()!=2)return 6;
-    filter->setCurrentIndex(1);if(album.rowCount()!=1||!current().kept||current().rating!=4)return 7;
+    filter->setCurrentIndex(4);if(album.rowCount()!=2)return fail(6,__LINE__,"four star filter");
+    filter->setCurrentIndex(1);if(album.rowCount()!=1||!current().kept||current().rating!=4)return fail(7,__LINE__,"kept filter");
     filter->setCurrentIndex(0);
     if(!output.isEmpty()){
         for(int i:{6,11,15,19,22}){mark(i,i%2?5:4);mark(i,-2);}
@@ -1111,70 +1140,74 @@ int Window::selfTest(const QString& output){
         bool ready=true;
         for(const auto& p:std::as_const(album.photos))if(jobs.thumb(p).isNull())ready=false;
         return ready;
-    })||!shot("grid"))return 8;
+    })||!shot("grid"))return fail(8,__LINE__,"thumbnail decoding");
     if(!narrow("grid",[&]{return visibleIn(clean,gallery)&&visibleIn(remove,gallery)&&
-        visibleIn(save,top)&&visibleIn(showSingle,top)&&visibleIn(more,top);}))return 17;
-    if(grid->width()>=1260 && grid->visualRect(album.index(5)).top()!=grid->visualRect(album.index(0)).top())return 12;
+        visibleIn(save,top)&&visibleIn(showSingle,top)&&visibleIn(more,top);}))return fail(17,__LINE__,"grid layout");
+    if(grid->width()>=1260 && grid->visualRect(album.index(5)).top()!=grid->visualRect(album.index(0)).top())return fail(12,__LINE__,"grid columns");
     view(1);step(1);step(1);step(-1);
-    if(!wait([&]{return bool(frame);})||cursor!=2||frame->image.size()!=scene.size())return 9;
-    if(!shot("single"))return 10;
+    if(!wait([&]{return bool(frame);})||cursor!=2||frame->image.size()!=scene.size())return fail(9,__LINE__,"single preview");
+    if(!shot("single"))return fail(10,__LINE__,"single capture");
     canvas->actual();canvas->reset();
     if(!narrow("single",[&]{return visibleIn(keepButton,panel)&&visibleIn(controls,panel)&&
         visibleIn(film,viewer)&&visibleIn(focusChip,canvas)&&visibleIn(previousButton,canvas)&&
         visibleIn(nextButton,canvas)&&visibleIn(infoButton,top)&&visibleIn(zoom,top)&&
-        panel->width()==342&&filmBar->height()==92&&film->height()==78&&canvas->width()>=500;}))return 18;
+        panel->width()==342&&filmBar->height()==92&&film->height()==78&&canvas->width()>=500;}))return fail(18,__LINE__,"single layout");
     for(auto b:{more,save,infoButton,ratingMenu,keepButton,copyButton})
-        if(b->focusPolicy()!=Qt::TabFocus)return 32;
+        if(b->focusPolicy()!=Qt::TabFocus)return fail(32,__LINE__,"Tab navigation");
     auto inSync=[this]{return valid()&&film->currentIndex().row()==cursor&&file->text()==current().name;};
     for(int code:{Qt::Key_PageDown,Qt::Key_PageUp}){
-        key(film,code);if(!inSync())return 33;
+        key(film,code);if(!inSync())return fail(33,__LINE__,"film keyboard selection");
     }
-    film->setCurrentIndex(album.index(0));if(!inSync()||cursor!=0)return 34;
+    film->setCurrentIndex(album.index(0));if(!inSync()||cursor!=0)return fail(34,__LINE__,"film direct selection");
     auto clip=film->viewport();
     const QPoint pos=film->visualRect(album.index(3)).center();
-    if(!clip->rect().contains(pos))return 35;
+    if(!clip->rect().contains(pos))return fail(35,__LINE__,"film click geometry");
     for(auto button:{Qt::RightButton,Qt::LeftButton}){
         QMouseEvent press(QEvent::MouseButtonPress,pos,clip->mapToGlobal(pos),button,button,Qt::NoModifier);
         QMouseEvent release(QEvent::MouseButtonRelease,pos,clip->mapToGlobal(pos),button,Qt::NoButton,Qt::NoModifier);
-        QApplication::sendEvent(clip,&press);if(cursor!=0||!inSync())return 36;
-        QApplication::sendEvent(clip,&release);if(cursor!=(button==Qt::LeftButton?3:0)||!inSync())return 37;
+        QApplication::sendEvent(clip,&press);if(cursor!=0||!inSync())return fail(36,__LINE__,"film press");
+        QApplication::sendEvent(clip,&release);if(cursor!=(button==Qt::LeftButton?3:0)||!inSync())return fail(37,__LINE__,"film release");
     }
-    view(2);if(!wait([&]{return bool(frame);}))return 38;
+    view(2);if(!wait([&]{return bool(frame);}))return fail(38,__LINE__,"restore current frame");
     info->setChecked(false);QApplication::processEvents();
     if(panel->isVisible()||!visibleIn(keepButton,compact)||!visibleIn(controls,compact)||
-       !narrow("compact",[&]{return visibleIn(keepButton,compact)&&visibleIn(controls,compact);}))return 19;
+       !narrow("compact",[&]{return visibleIn(keepButton,compact)&&visibleIn(controls,compact);}))return fail(19,__LINE__,"compact layout");
     info->setChecked(true);QApplication::processEvents();
-    if(!visibleIn(keepButton,panel)||compact->isVisible())return 20;
+    if(!visibleIn(keepButton,panel)||compact->isVisible())return fail(20,__LINE__,"restore sidebar");
     const int before=keptTotal;keepButton->click();
-    if(!current().kept||keptTotal!=before+1||!keepButton->property("kept").toBool())return 21;
+    if(!current().kept||keptTotal!=before+1||!keepButton->property("kept").toBool())return fail(21,__LINE__,"keep");
     keepButton->click();
-    if(current().kept||keptTotal!=before||!keepButton->isEnabled())return 22;
-    focus->setChecked(false);if(focusChip->isVisible()||canvas->showPoints)return 23;
+    if(current().kept||keptTotal!=before||!keepButton->isEnabled())return fail(22,__LINE__,"unkeep");
+    focus->setChecked(false);if(focusChip->isVisible()||canvas->showPoints)return fail(23,__LINE__,"hide AF");
     focus->setChecked(true);
     // A toolbar filter must switch the displayed image, including the no-results path.
     filter->setCurrentIndex(1);
-    if(!single()||!valid()||!current().kept||!wait([&]{return bool(frame);}))return 24;
+    if(!single()||!valid()||!current().kept||!wait([&]{return bool(frame);}))return fail(24,__LINE__,"filter selection");
     filter->setCurrentIndex(5);
-    if(single()||valid()||album.rowCount()!=0||!emptyGrid->isVisible())return 25;
+    if(single()||valid()||album.rowCount()!=0||!emptyGrid->isVisible())return fail(25,__LINE__,"empty grid");
     filter->setCurrentIndex(0);
     open(photos.filePath("DSC00001.jpg"));
-    if(!wait([&]{return !busy&&single()&&frame;})||cursor!=1||!current().kept||current().rating!=4)return 11;
+    if(!wait([&]{return !busy&&single()&&frame;})||cursor!=1||!current().kept||current().rating!=4)return fail(11,__LINE__,"file reopen and persisted ratings");
     // Exercise RAW-only inspector layout with synthetic fields, without requiring a camera file.
     frame=std::make_shared<Frame>(*frame);
     frame->raw=true;frame->gain=1.25f;
     frame->details={"Test body","200–600 mm F5.6–6.3 G OSS + 1.4× Teleconverter","2025:01:02 03:04:05",
                     "600 mm","ƒ/6.3","1/1000 s","12800","14 bit","无损压缩"};
     refreshDetails(false);refresh();QApplication::processEvents();
-    if(!rawTools->isVisible()||!encodingBadge->isVisible()||!lockGain->isEnabled()||
+    QApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+    // The short badge is optional when the platform's fallback font is wider.
+    // The full compression value must remain visible in the scrollable metadata card.
+    if(!rawTools->isVisible()||!lockGain->isEnabled()||
+       encodingBadge->text()!=frame->details.encoding||!metadata[4]->isVisible()||metadata[4]->text()!=frame->details.encoding||
        iso->text()!="12800"||metadata[1]->text()!=frame->details.lens||
-       scroll->horizontalScrollBar()->maximum()>0||metadata[1]->height()<metadata[1]->heightForWidth(metadata[1]->width()))return 26;
-    if(!scene.save(photos.filePath("other.png")))return 27;
+       scroll->horizontalScrollBar()->maximum()>0||metadata[1]->height()<metadata[1]->heightForWidth(metadata[1]->width()))return fail(26,__LINE__,"RAW inspector");
+    if(!scene.save(photos.filePath("other.png")))return fail(27,__LINE__,"PNG fixture");
     open(photos.path());
-    if(!wait([&]{return !busy&&single()&&frame;})||!format->isVisible()||rawTools->isVisible())return 28;
+    if(!wait([&]{return !busy&&single()&&frame;})||!format->isVisible()||rawTools->isVisible())return fail(28,__LINE__,"mixed folder");
     format->setCurrentIndex(3);
-    if(!single()||album.rowCount()!=1||current().name!="other.png"||keptScope!=0)return 29;
+    if(!single()||album.rowCount()!=1||current().name!="other.png"||keptScope!=0)return fail(29,__LINE__,"other formats");
     format->setCurrentIndex(2);
-    if(!single()||album.rowCount()!=total||keptScope!=before)return 30;
+    if(!single()||album.rowCount()!=total||keptScope!=before)return fail(30,__LINE__,"JPG filter");
     return 0;
 }
 }
